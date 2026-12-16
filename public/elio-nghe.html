@@ -319,6 +319,29 @@ body.dark .spinner{border-top-color:#f3f4f6}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom));z-index:90;
   background:#111827;color:#fff;padding:11px 19px;border-radius:999px;font-size:14px;font-weight:600;
   box-shadow:var(--shadow);max-width:88vw;text-align:center;animation:rise .3s ease both}
+.word-tools{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.word-tools .chip{cursor:pointer}
+.review-card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:30px 26px;
+  min-height:230px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
+  cursor:pointer;box-shadow:0 10px 34px rgba(17,24,39,.07);margin-bottom:12px}
+.review-card .front{font-size:clamp(25px,4vw,38px);font-weight:800;line-height:1.35;letter-spacing:-.02em}
+.review-card .back{font-size:19px;font-weight:650;line-height:1.55;margin-top:14px}
+.review-card .meta{color:var(--muted);font-size:13.5px;margin-top:10px;line-height:1.55}
+.learned-badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--soft);color:var(--muted);
+  font-size:12px;font-weight:750;margin-bottom:14px}
+.learned-badge.done{background:#e7f6ec;color:var(--ok)}
+.word-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.word-actions .btn{width:auto;flex:1;min-width:130px}
+.word-item{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:15px 17px;margin-bottom:10px}
+.word-item .top{display:flex;gap:10px;align-items:flex-start}
+.word-item .main{flex:1;min-width:0}
+.word-item .word{font-size:17px;font-weight:750;line-height:1.45}
+.word-item .meaning{color:var(--muted);line-height:1.55;margin-top:3px}
+.word-item .source{color:var(--muted);font-size:12.5px;margin-top:7px}
+.mini-btn{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none}
+.mini-btn:hover{background:var(--soft);color:var(--ink)}
+.mini-btn svg{width:18px;height:18px}
+.mini-btn.done{color:var(--ok);background:#e7f6ec}
 .saved-cue{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;margin-bottom:11px}
 .saved-cue .de{font-size:17px;font-weight:650;line-height:1.5}
 .saved-cue .vi{color:var(--muted);margin-top:4px;line-height:1.5}
@@ -341,7 +364,7 @@ body.dark .spinner{border-top-color:#f3f4f6}
     flex-direction:row;justify-content:space-around;padding:6px 6px calc(6px + env(safe-area-inset-bottom));
     border-right:0;border-top:1px solid var(--line)}
   .sidebar .logo,.sidebar .side-spacer,.sidebar .side-avatar,.sidebar .hide-mobile{display:none}
-  .sidebar:not(.expanded) .side-item{width:48px;height:48px;margin:0}
+  .sidebar:not(.expanded) .side-item{flex:1;max-width:52px;height:48px;margin:0}
   .main,body.side-expanded .main{margin-left:0}
   .page,.watch-page,.practice-page{padding:18px 14px 96px}
   .video-box{width:100%;max-height:none}
@@ -376,6 +399,7 @@ const ICONS={
  feed:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="15" height="16" rx="2"/><path d="M18 8h2a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2M7 8h7M7 12h7M7 16h5"/></svg>',
  trophy:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 5H4a3 3 0 0 0 3 4M17 5h3a3 3 0 0 1-3 4M12 14v3M8.5 20h7M10 17h4l.7 3H9.3z"/></svg>',
  library:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 4v16M9.5 4v16M14 5l4.5 14.5M4 20h17"/></svg>',
+ video:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none"/></svg>',
  user:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
  expand:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
  chat:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>',
@@ -467,7 +491,7 @@ function richText(text){
 /* ---------- trạng thái ---------- */
 const S={user:null,mine:null,common:[],version:0,screen:'boot',tab:'home',
   category:'all',query:'',collectionId:null,videoId:null,mode:'watch',demo:false,
-  sideExpanded:false,dark:localStorage.getItem('elio-nghe-dark')==='1'};
+  wordDeck:'all',wordQuery:'',reviewIdx:0,reviewFlipped:false,sideExpanded:false,dark:localStorage.getItem('elio-nghe-dark')==='1'};
 const CATEGORIES=[['all','Tất cả'],['youtube','YouTube'],['podcast','Podcast'],['quiz','Bài nghe & Quiz'],
   ['dictation','Nghe chép'],['shadowing','Shadowing']];
 const CAT_LABEL={youtube:'YouTube',podcast:'Podcast',quiz:'Bài nghe & Quiz'};
@@ -540,9 +564,10 @@ async function syncNow(){
         const lp=local.prefs||{},sp=serverMine.prefs||{};
         const deletedVids=new Set([...(sp.deletedVideoIds||[]),...(lp.deletedVideoIds||[])]);
         const deletedCards=new Set([...(sp.deletedCardKeys||[]),...(lp.deletedCardKeys||[])]);
+        const deletedWords=new Set([...(sp.deletedWordKeys||[]),...(lp.deletedWordKeys||[])]);
         serverMine.prefs=Object.assign({},sp,lp,{
           hiddenVideoIds:[...new Set([...(sp.hiddenVideoIds||[]),...(lp.hiddenVideoIds||[])])],
-          deletedVideoIds:[...deletedVids],deletedCardKeys:[...deletedCards],
+          deletedVideoIds:[...deletedVids],deletedCardKeys:[...deletedCards],deletedWordKeys:[...deletedWords],
           exp:Math.max(Number(sp.exp||0),Number(lp.exp||0))});
         const cardByKey=new Map();
         [...(serverMine.cards||[]),...(local.cards||[])].forEach(c=>{if(!deletedCards.has(c.key))cardByKey.set(c.key,c);});
@@ -556,6 +581,7 @@ async function syncNow(){
         const cols=new Set((serverMine.collections||[]).map(c=>c.id));
         serverMine.collections=[...(serverMine.collections||[]),...(local.collections||[]).filter(c=>!cols.has(c.id))];
         serverMine.dictionary=Object.assign({},serverMine.dictionary||{},local.dictionary||{});
+        deletedWords.forEach(k=>delete serverMine.dictionary[k]);
         deletedVids.forEach(id=>delete serverMine.progress[id]);
         S.mine=serverMine;S.version=(data.records.listeningV2&&data.records.listeningV2.version)||0;
         S.common=(data.shared.listeningLibraryV2&&data.shared.listeningLibraryV2.value)||S.common;
@@ -601,7 +627,8 @@ function sidebar(){
     +item('home',ICONS.home,'Trang chủ')
     +item('feed',ICONS.feed,'Feed')
     +item('ranking',ICONS.trophy,'Bảng xếp hạng')
-    +item('library',ICONS.library,'Thư viện')
+    +item('words',ICONS.library,'Bộ từ')
+    +item('library',ICONS.video,'Thư viện video')
     +item('me',ICONS.user,'Hồ sơ')
     +'<div class="side-spacer"></div>'
     +'<button class="side-item hide-mobile" onclick="toggleSidebar()" aria-label="Mở rộng thanh bên">'
@@ -632,7 +659,7 @@ function render(){
   if(S.screen==='player')return renderPlayer(app);
   if(S.screen==='collection')return renderCollection(app);
   if(S.screen==='add')return renderAdd(app);
-  if(S.tab==='saved')return renderSaved(app);
+  if(S.tab==='words'||S.tab==='saved')return renderWords(app);
   if(S.tab==='me')return renderMe(app);
   if(S.tab==='feed')return renderFeed(app);
   if(S.tab==='ranking')return renderRanking(app);
@@ -781,27 +808,145 @@ function renderRanking(app){
     +'<p class="note" style="margin-top:10px">Nghe chép và Đục lỗ đúng mỗi câu +3 EXP, Shadowing +5 EXP. EXP đồng bộ cùng tài khoản Elio Einfach.</p>'
     +'</div>');
 }
-function renderSaved(app){
-  const cards=[...(S.mine.cards||[])].reverse();
-  const words=Object.values(S.mine.dictionary||{}).reverse();
-  app.innerHTML=shell('<div class="page"><h1>Câu đã lưu</h1>'
-    +'<div class="sub">'+cards.length+' câu · '+words.length+' từ · đồng bộ với web</div><div style="height:18px"></div>'
-    +(cards.length?cards.map(c=>'<div class="saved-cue rise"><div class="de" lang="de">'+esc(c.de)+'</div>'
+function wordEntries(){
+  return Object.entries(S.mine.dictionary||{}).map(([key,w])=>({kind:'word',key,...w}))
+    .sort((a,b)=>(b.at||0)-(a.at||0));
+}
+function pinnedEntries(){
+  return [...(S.mine.cards||[])].reverse().map(c=>({kind:'cue',...c}));
+}
+function deckItems(){
+  const words=wordEntries(),cues=pinnedEntries();
+  let items=[];
+  if(S.wordDeck==='current')items=words.filter(w=>S.videoId&&w.videoId===S.videoId);
+  else if(S.wordDeck==='pinned')items=cues;
+  else if(S.wordDeck==='unlearned')items=[...words,...cues].filter(x=>!x.learned);
+  else if(S.wordDeck==='learned')items=[...words,...cues].filter(x=>x.learned);
+  else items=[...words,...cues];
+  const q=S.wordQuery.trim().toLowerCase();
+  if(q)items=items.filter(x=>[x.word,x.de,x.meaning,x.vi,x.example,x.context,x.videoTitle]
+    .filter(Boolean).join(' ').toLowerCase().includes(q));
+  return items;
+}
+function itemFront(x){return x.kind==='word'?x.word:x.de;}
+function itemBack(x){return x.kind==='word'?(x.meaning||'Chưa có nghĩa'):(x.vi||'Chưa có nghĩa tiếng Việt');}
+function itemSpeakText(x){
+  return x.kind==='word'?String(x.word||'').replace(/^(der|die|das)\s+/i,''):String(x.de||'');
+}
+function speakItem(kind,key){key=decodeURIComponent(key);
+  const x=kind==='word'?wordEntries().find(w=>w.key===key):pinnedEntries().find(c=>c.key===key);
+  if(x)speakGerman(itemSpeakText(x));
+}
+window.speakItem=speakItem;
+function renderWords(app){
+  const words=wordEntries(),cues=pinnedEntries(),items=deckItems();
+  const itemKeys=new Set(items.map(x=>x.kind+':'+x.key));
+  const learned=[...words,...cues].filter(x=>x.learned).length;
+  const shownWords=words.filter(w=>itemKeys.has('word:'+w.key));
+  const shownCues=cues.filter(c=>itemKeys.has('cue:'+c.key));
+  if(S.reviewIdx>=items.length)S.reviewIdx=Math.max(0,items.length-1);
+  const cur=items[S.reviewIdx];
+  const decks=[['all','Tất cả'],['current','Từ video đang học'],['pinned','Câu đã ghim'],
+    ['unlearned','Chưa thuộc'],['learned','Đã thuộc']];
+  const sourceLabel=w=>w.source==='notable'?'Từ vựng đáng chú ý':w.source==='lookup'?'Tra từ khi nghe':'Từ đã lưu';
+  app.innerHTML=shell('<div class="page"><h1>Bộ từ</h1>'
+    +'<div class="sub">'+words.length+' từ · '+cues.length+' câu đã ghim · '+learned+' đã thuộc · đồng bộ với web</div>'
+    +'<div class="search">'+ICONS.search+'<input id="word-search" placeholder="Tìm từ, nghĩa hoặc câu đã ghim" value="'+esc(S.wordQuery)+'"></div>'
+    +'<div class="word-tools">'+decks.map(([id,label])=>'<button class="chip'+(S.wordDeck===id?' on':'')
+      +'" onclick="setWordDeck(\''+id+'\')">'+label+'</button>').join('')+'</div>'
+    +(cur
+      ?'<div class="section-title">Ôn thẻ · '+(S.reviewIdx+1)+'/'+items.length+'</div>'
+       +'<div class="review-card" role="button" tabindex="0" onclick="flipReview()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();flipReview();}">'
+       +'<span class="learned-badge'+(cur.learned?' done':'')+'">'+(cur.learned?'Đã thuộc':'Chưa thuộc')+' · '+(cur.kind==='word'?'Từ vựng':'Câu đã ghim')+'</span>'
+       +'<div class="front" lang="de">'+esc(itemFront(cur))+'</div>'
+       +(cur.kind==='word'&&(cur.ipa||cur.type)?'<div class="meta">'+esc([cur.ipa,cur.type].filter(Boolean).join(' · '))+'</div>':'')
+       +(S.reviewFlipped
+          ?'<div class="back">'+esc(itemBack(cur))+'</div>'
+           +(cur.example?'<div class="meta" lang="de">'+esc(cur.example)+(cur.exampleVi?'<br>'+esc(cur.exampleVi):'')+'</div>':'')
+           +(cur.context?'<div class="meta" lang="de">Trong câu: '+esc(cur.context)+'</div>':'')
+          :'<div class="meta">Bấm vào thẻ để lật xem nghĩa</div>')
+       +'</div>'
+       +'<div class="word-actions">'
+       +'<button class="btn soft" onclick="moveReview(-1)">← Thẻ trước</button>'
+       +'<button class="btn soft" onclick="speakItem(\''+cur.kind+'\',\''+encodeURIComponent(cur.key)+'\')">'+ICONS.speaker+' Nghe</button>'
+       +'<button class="btn soft" onclick="shuffleReview()">Trộn thẻ</button>'
+       +'<button class="btn" onclick="markReview('+(cur.learned?'false':'true')+')">'+(cur.learned?'Đánh dấu chưa thuộc':'Đã thuộc ✓')+'</button>'
+       +'<button class="btn soft" onclick="moveReview(1)">Thẻ sau →</button></div>'
+      :'<div class="empty">'+(S.wordDeck==='current'
+          ?(S.videoId?'Video đang học chưa có từ nào được lưu.<br>Anh bấm vào một từ trong phụ đề hoặc lưu Từ vựng đáng chú ý nhé.'
+            :'Anh mở một video rồi lưu từ, các từ của video đó sẽ nằm ở đây.')
+          :S.wordQuery?'Không tìm thấy mục nào khớp.<br>Anh thử từ khóa khác nhé.'
+          :'Bộ từ đang trống.<br>Khi nghe, anh bấm vào từ khó để tra rồi lưu, hoặc ghim câu hay vào đây.')+'</div>')
+    +(shownWords.length&&S.wordDeck!=='pinned'
+      ?'<div class="section-title">Từ đã lưu</div>'
+       +shownWords.map(w=>
+        '<div class="word-item"><div class="top"><div class="main">'
+        +'<div class="word" lang="de">'+esc(w.word)
+        +((w.ipa||w.type)?'<span class="ipa" style="color:var(--muted);font-size:13px;font-weight:500;margin-left:7px">'
+          +esc([w.ipa,w.type].filter(Boolean).join(' · '))+'</span>':'')+'</div>'
+        +'<div class="meaning">'+esc(w.meaning||'')+'</div>'
+        +(w.example?'<div class="meaning" lang="de">'+esc(w.example)+(w.exampleVi?' · '+esc(w.exampleVi):'')+'</div>':'')
+        +'<div class="source">'+sourceLabel(w)+(w.videoTitle?' · '+esc(w.videoTitle):'')+'</div></div>'
+        +'<button class="mini-btn" title="Nghe phát âm" aria-label="Nghe phát âm" onclick="speakItem(\'word\',\''+encodeURIComponent(w.key)+'\')">'+ICONS.speaker+'</button>'
+        +'<button class="mini-btn'+(w.learned?' done':'')+'" title="'+(w.learned?'Đã thuộc':'Đánh dấu đã thuộc')
+        +'" aria-label="Đánh dấu đã thuộc" onclick="toggleLearned(\'word\',\''+encodeURIComponent(w.key)+'\')">'+ICONS.check+'</button>'
+        +'<button class="mini-btn" title="Xóa từ" aria-label="Xóa từ" onclick="removeWord(\''+encodeURIComponent(w.key)+'\')">'+ICONS.trash+'</button>'
+        +'</div></div>').join('')
+      :'')
+    +(shownCues.length&&S.wordDeck!=='current'
+      ?'<div class="section-title">Câu đã ghim</div>'
+       +shownCues.map(c=>
+        '<div class="saved-cue"><div class="de" lang="de">'+esc(c.de)+'</div>'
         +(c.vi?'<div class="vi">'+esc(c.vi)+'</div>':'')
         +'<div class="btn-row"><button class="btn soft" onclick="playSaved(\''+esc(c.videoId||'')+'\','+(c.start||0)+')">Nghe lại câu này</button>'
-        +'<button class="btn ghost" style="flex:0 0 54px" aria-label="Xóa câu" onclick="removeCard(\''+esc(c.key)+'\')">'+ICONS.trash+'</button></div></div>').join('')
-      :'<div class="empty">Chưa có câu nào được lưu.<br>Trong lúc nghe, anh bấm nút Ghim để lưu câu hay vào đây.</div>')
-    +(words.length?'<div class="section-title">Từ đã lưu</div><div class="ai-card" style="max-width:760px">'
-      +words.map(w=>'<div class="vocab-item"><div class="vocab-main"><div class="vocab-word" lang="de">'+esc(w.word)
-        +(w.ipa?'<span class="ipa">'+esc(w.ipa)+'</span>':'')+'</div>'
-        +'<div class="vocab-meaning">'+esc(w.meaning||'')+'</div></div>'
-        +'<button class="save-btn" aria-label="Nghe phát âm" onclick="speakGerman(\''+esc(String(w.word).replace(/^(der|die|das)\s+/i,'')).replace(/'/g,"\\'")+'\')">'+ICONS.speaker+'</button></div>').join('')
-      +'</div>':'')
+        +'<button class="btn soft" style="flex:0 0 54px" title="Nghe phát âm" aria-label="Nghe phát âm" onclick="speakItem(\'cue\',\''+encodeURIComponent(c.key)+'\')">'+ICONS.speaker+'</button>'
+        +'<button class="btn '+(c.learned?'':'ghost')+'" style="flex:0 0 54px" title="'+(c.learned?'Đã thuộc':'Đánh dấu đã thuộc')
+        +'" aria-label="Đánh dấu đã thuộc" onclick="toggleLearned(\'cue\',\''+encodeURIComponent(c.key)+'\')">'+ICONS.check+'</button>'
+        +'<button class="btn ghost" style="flex:0 0 54px" aria-label="Xóa câu" onclick="removeCard(\''+encodeURIComponent(c.key)+'\')">'+ICONS.trash+'</button></div></div>').join('')
+      :'')
     +'</div>');
+  const input=$('#word-search');
+  input.oninput=()=>{S.wordQuery=input.value;S.reviewIdx=0;S.reviewFlipped=false;
+    const pos=input.selectionStart;renderWords(app);
+    const again=$('#word-search');again.focus();again.setSelectionRange(pos,pos);};
 }
-window.removeCard=key=>{S.mine.cards=S.mine.cards.filter(c=>c.key!==key);
+window.setWordDeck=id=>{S.wordDeck=id;S.reviewIdx=0;S.reviewFlipped=false;render();};
+window.flipReview=()=>{S.reviewFlipped=!S.reviewFlipped;render();};
+window.moveReview=d=>{
+  const n=deckItems().length;if(!n)return;
+  S.reviewIdx=(S.reviewIdx+d+n)%n;S.reviewFlipped=false;render();
+};
+window.shuffleReview=()=>{
+  const n=deckItems().length;if(n<2)return;
+  let next=S.reviewIdx;while(next===S.reviewIdx)next=Math.floor(Math.random()*n);
+  S.reviewIdx=next;S.reviewFlipped=false;render();
+};
+function setLearned(kind,key,value){
+  if(kind==='word'){const w=S.mine.dictionary[key];if(w)w.learned=value;}
+  else{const c=S.mine.cards.find(x=>x.key===key);if(c)c.learned=value;}
+  scheduleSync();
+}
+window.toggleLearned=(kind,key)=>{key=decodeURIComponent(key);
+  const x=kind==='word'?S.mine.dictionary[key]:S.mine.cards.find(c=>c.key===key);
+  if(!x)return;setLearned(kind,key,!x.learned);render();
+  toast(x.learned?'Đã đánh dấu thuộc':'Đã chuyển về chưa thuộc');
+};
+window.markReview=value=>{
+  const cur=deckItems()[S.reviewIdx];if(!cur)return;
+  setLearned(cur.kind,cur.key,value);
+  const n=deckItems().length;
+  if(value&&S.reviewIdx<n-1)S.reviewIdx++;
+  S.reviewFlipped=false;render();
+  toast(value?'Đã thuộc, sang thẻ tiếp theo':'Đã chuyển về chưa thuộc');
+};
+window.removeWord=key=>{key=decodeURIComponent(key);
+  const w=S.mine.dictionary[key];delete S.mine.dictionary[key];
+  const p=prefs();p.deletedWordKeys=[...new Set([...(p.deletedWordKeys||[]),key])];
+  scheduleSync();render();toast('Đã xóa từ "'+(w?w.word:key)+'" khỏi Bộ từ');
+};
+window.removeCard=key=>{key=decodeURIComponent(key);S.mine.cards=S.mine.cards.filter(c=>c.key!==key);
   const p=prefs();p.deletedCardKeys=[...new Set([...(p.deletedCardKeys||[]),key])];
-  scheduleSync();render();toast('Đã xóa câu khỏi bộ thẻ');};
+  scheduleSync();render();toast('Đã xóa câu khỏi Bộ từ');};
 window.playSaved=(videoId,start)=>{const v=videoById(videoId);if(!v){toast('Video gốc không còn trong thư viện');return;}
   S.collectionId=v.collectionId;S.pendingSeek=start;S.mode='watch';S.videoId=videoId;go('player');};
 function renderMe(app){
@@ -818,8 +963,8 @@ function renderMe(app){
     +'<button class="menu-row" onclick="toggleAutoTranslate()">'+ICONS.translate
     +'<span>Tự động dịch phụ đề<span class="sub">Dịch dần toàn bộ video khi mở</span></span>'
     +'<span class="switch'+(autoTr?' on':'')+'"></span></button>'
-    +'<button class="menu-row" onclick="setTab(\'saved\')">'+ICONS.bookmark
-    +'<span>Câu và từ đã lưu<span class="sub">'+(S.mine.cards||[]).length+' câu · '+Object.keys(S.mine.dictionary||{}).length+' từ</span></span></button>'
+    +'<button class="menu-row" onclick="setTab(\'words\')">'+ICONS.library
+    +'<span>Bộ từ<span class="sub">'+(S.mine.cards||[]).length+' câu · '+Object.keys(S.mine.dictionary||{}).length+' từ</span></span></button>'
     +'<button class="menu-row" onclick="refreshLibrary()">'+ICONS.repeat
     +'<span>Tải lại thư viện<span class="sub">Lấy video và tiến độ mới nhất từ web</span></span></button>'
     +'<button class="menu-row" onclick="logout()">'+ICONS.logout
@@ -1332,9 +1477,12 @@ function renderAiColumn(v){
 window.saveVocabWord=i=>{
   const v=videoById(S.videoId),a=progressOf(v).analysis;
   const w=a&&a.vocab&&a.vocab[i];if(!w)return;
-  S.mine.dictionary[String(w.word).toLowerCase()]={word:w.word,ipa:w.ipa||'',type:w.type||'',
-    meaning:w.meaning||'',example:'',at:Date.now()};
-  scheduleSync();toast('Đã lưu từ "'+w.word+'"');
+  const key=String(w.word).toLowerCase(),old=S.mine.dictionary[key]||{};
+  S.mine.dictionary[key]={...old,word:w.word,ipa:w.ipa||'',type:w.type||'',
+    meaning:w.meaning||'',example:old.example||'',exampleVi:old.exampleVi||'',source:'notable',
+    videoId:v.id,youtubeId:v.youtubeId,videoTitle:v.title,learned:!!old.learned,at:Date.now()};
+  const p=prefs();if(p.deletedWordKeys)p.deletedWordKeys=p.deletedWordKeys.filter(k=>k!==key);
+  scheduleSync();toast('Đã lưu "'+w.word+'" vào Bộ từ');
 };
 async function analyzeVideo(force){
   const v=videoById(S.videoId);
@@ -1434,11 +1582,11 @@ window.pinCurrent=()=>{
   const v=videoById(S.videoId);
   if(!v||!v.cues||activeCue<0){toast('Anh chọn một câu phụ đề trước nhé');return;}
   const c=currentUnit(v),key=v.youtubeId+':'+c.start+':'+c.text;
-  if(S.mine.cards.some(x=>x.key===key)){toast('Câu này đã có trong Câu đã lưu');return;}
+  if(S.mine.cards.some(x=>x.key===key)){toast('Câu này đã có trong Bộ từ');return;}
   const m=unitMeaning(v,c);
   S.mine.cards.push({key,de:c.text,vi:(m&&m.vi)||'',videoId:v.id,youtubeId:v.youtubeId,start:c.start,createdAt:Date.now()});
   const p=prefs();if(p.deletedCardKeys)p.deletedCardKeys=p.deletedCardKeys.filter(k=>k!==key);
-  scheduleSync();toast('Đã ghim câu vào Câu đã lưu');
+  scheduleSync();toast('Đã ghim câu vào Bộ từ');
 };
 window.explainCurrent=async()=>{
   const v=videoById(S.videoId);
@@ -1465,7 +1613,7 @@ window.lookupWord=async(word,cueIdx)=>{
     const text=await ai('Tra từ tiếng Đức "'+word+'" trong câu: "'+(c?c.text:'')+'". Trả về JSON duy nhất: {"word":"dạng gốc kèm quán từ der/die/das nếu là danh từ","ipa":"phiên âm IPA","type":"loại từ","meaning_vi":"nghĩa tiếng Việt trong ngữ cảnh này","example_de":"một câu ví dụ ngắn","example_vi":"nghĩa câu ví dụ","note":"ghi chú ngắn nếu có, không có để trống"}','dictionary.lookup');
     const d=parseJSON(text)||{};
     lastLookup={word:d.word||word,ipa:d.ipa||'',type:d.type||'',meaning:d.meaning_vi||text,
-      example:d.example_de||'',exampleVi:d.example_vi||'',note:d.note||''};
+      example:d.example_de||'',exampleVi:d.example_vi||'',note:d.note||'',context:c?c.text:'',videoId:v?v.id:'',youtubeId:v?v.youtubeId:'',videoTitle:v?v.title:'',source:'lookup'};
     const bare=String(lastLookup.word).replace(/^(der|die|das)\s+/i,'');
     openModal('<div class="word-popup"><button class="x" onclick="closeModal()" aria-label="Đóng">×</button>'
       +'<div class="word-lemma" lang="de">'+esc(lastLookup.word)
@@ -1486,8 +1634,10 @@ window.lookupWord=async(word,cueIdx)=>{
 };
 window.saveLookupWord=()=>{
   if(!lastLookup)return;
-  S.mine.dictionary[String(lastLookup.word).toLowerCase()]={...lastLookup,at:Date.now()};
-  scheduleSync();toast('Đã lưu từ "'+lastLookup.word+'"');closeModal();
+  const key=String(lastLookup.word).toLowerCase(),old=S.mine.dictionary[key]||{};
+  S.mine.dictionary[key]={...old,...lastLookup,learned:!!old.learned,at:Date.now()};
+  const p=prefs();if(p.deletedWordKeys)p.deletedWordKeys=p.deletedWordKeys.filter(k=>k!==key);
+  scheduleSync();toast('Đã lưu "'+lastLookup.word+'" vào Bộ từ');closeModal();
 };
 /* ---------- luyện sâu: Nghe chép / Đục lỗ / Shadowing ---------- */
 const practice={followPlayback:false,dirty:false,checked:false,whole:false,chunkIdx:0,
@@ -2165,7 +2315,10 @@ function loadDemo(){
         {word:'verpassen',ipa:'/fɛɐ̯ˈpasn̩/',type:'động từ',meaning:'lỡ, bỏ lỡ'},
         {word:'gemeinsam',ipa:'/ɡəˈmaɪnzaːm/',type:'trạng từ',meaning:'cùng nhau'},
         {word:'interessant',ipa:'/ɪntəʁɛˈsant/',type:'tính từ',meaning:'thú vị'}]}}},
-    prefs:{meaning:true,autoTranslate:true,exp:42},dictionary:{},cards:[]};
+    prefs:{meaning:true,autoTranslate:true,exp:42},
+    dictionary:{'der bahnhof':{word:'der Bahnhof',ipa:'/ˈbaːnhoːf/',type:'danh từ',meaning:'ga tàu',example:'Der Bahnhof ist in der Nähe.',exampleVi:'Ga tàu ở gần đây.',source:'notable',videoId:'v1',videoTitle:'Nicos Weg A1 – Folge 1: Hallo!',learned:false,at:2},
+      'gemeinsam':{word:'gemeinsam',ipa:'/ɡəˈmaɪnzaːm/',type:'trạng từ',meaning:'cùng nhau',source:'lookup',videoId:'v1',videoTitle:'Nicos Weg A1 – Folge 1: Hallo!',learned:true,at:1}},
+    cards:[{key:'demo-cue',de:'Wir müssen uns beeilen, sonst verpassen wir den Zug nach München.',vi:'Chúng ta phải nhanh lên, không sẽ lỡ chuyến tàu đi München.',videoId:'v1',youtubeId:'dQw4w9WgXcQ',start:20.7,learned:false,createdAt:1}]};
   S.common=[
     {id:'c1',kind:'collection',title:'Nicos Weg',category:'youtube',createdAt:1},
     {id:'c2',kind:'collection',title:'easy german',category:'youtube',createdAt:2},
