@@ -222,7 +222,7 @@ body.dark .discuss-btn{background:#f3f4f6;color:#111}
 .practice-head{display:flex;align-items:center;gap:12px;margin-bottom:16px}
 .practice-head .t{flex:1;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .practice-head .ch{font-size:13.5px;color:var(--muted)}
-.practice-video{width:min(100%,calc(38dvh*16/9));max-height:38dvh}
+.practice-video{width:min(100%,calc(38dvh*16/9));max-height:38dvh;margin:0 auto}
 .progress-line{display:flex;align-items:center;gap:14px;margin:20px 0 6px}
 .progress-line .lbl{font-size:12px;font-weight:800;letter-spacing:.08em;color:var(--muted);white-space:nowrap}
 .progress-track{flex:1;height:4px;border-radius:4px;background:var(--soft2);overflow:hidden}
@@ -1951,10 +1951,10 @@ window.saveLookupWord=()=>{
   scheduleSync();toast('Đã lưu "'+lastLookup.word+'" vào Bộ từ');closeModal();
 };
 /* ---------- luyện sâu: Nghe chép / Đục lỗ / Shadowing ---------- */
-const practice={followPlayback:false,dirty:false,checked:false,whole:false,chunkIdx:0,
+const practice={followPlayback:false,dirty:false,checked:false,meaningShown:false,whole:false,chunkIdx:0,
   hintWords:0,hintLetters:0,clozeLevel:'easy',clozeSeed:0,shadowScore:null,shadowHeard:''};
 function resetPractice(){
-  practice.dirty=false;practice.checked=false;practice.chunkIdx=0;
+  practice.dirty=false;practice.checked=false;practice.meaningShown=false;practice.chunkIdx=0;
   practice.hintWords=0;practice.hintLetters=0;practice.shadowScore=null;practice.shadowHeard='';
   practice.clozeSeed=Math.random();
 }
@@ -2037,11 +2037,11 @@ window.practicePlayPause=()=>{
   else if(u)playSegment(u);
 };
 window.toggleWhole=()=>{
-  practice.whole=!practice.whole;practice.chunkIdx=0;practice.checked=false;practice.dirty=false;
+  practice.whole=!practice.whole;practice.chunkIdx=0;practice.checked=false;practice.meaningShown=false;practice.dirty=false;
   renderPracticeStage(videoById(S.videoId));
 };
 window.setClozeLevel=level=>{
-  practice.clozeLevel=level;practice.checked=false;practice.dirty=false;practice.clozeSeed=Math.random();
+  practice.clozeLevel=level;practice.checked=false;practice.meaningShown=false;practice.dirty=false;practice.clozeSeed=Math.random();
   renderPracticeStage(videoById(S.videoId));
 };
 function renderPracticeStage(v){
@@ -2054,17 +2054,44 @@ function renderPracticeStage(v){
   if(S.mode==='cloze')return renderClozeStage(host,v,u);
   return renderShadowingStage(host,v,u);
 }
+function meaningVisible(){
+  return prefs().meaning!==false&&(practice.checked||practice.meaningShown);
+}
 function meaningLine(v,u){
-  if(prefs().meaning===false)return '';
   const m=unitMeaning(v,u);
-  return m&&m.vi?'<div class="practice-vi">'+esc(m.vi)+'</div>':'';
+  const text=meaningVisible()&&m&&m.vi?esc(m.vi):'';
+  return '<div class="practice-vi" id="practice-meaning"'+(text?'':' hidden')+'>'+text+'</div>';
+}
+function revealMeaning(v,u){
+  practice.meaningShown=true;
+  const el=$('#practice-meaning');
+  if(!el)return;
+  const m=unitMeaning(v,u);
+  if(prefs().meaning!==false&&m&&m.vi){el.textContent=m.vi;el.hidden=false;}
 }
 function meaningToggleBtn(){
-  return '<button class="chip'+(prefs().meaning!==false?' on':'')+'" onclick="toggleMeaningPractice()">Nghĩa Việt</button>';
+  const on=meaningVisible();
+  return '<button class="chip'+(on?' on':'')+'" onclick="toggleMeaningPractice()">'
+    +(on?'Ẩn nghĩa':'Hiện nghĩa')+'</button>';
 }
 window.toggleMeaningPractice=()=>{
-  prefs().meaning=prefs().meaning===false?true:false;scheduleSync();
-  renderPracticeStage(videoById(S.videoId));
+  if(prefs().meaning===false){
+    prefs().meaning=true;practice.meaningShown=true;scheduleSync();
+  }else{
+    practice.meaningShown=!meaningVisible();
+    if(!practice.meaningShown)practice.checked=false;
+  }
+  const v=videoById(S.videoId),u=currentUnit(v);
+  const el=$('#practice-meaning');
+  if(el&&u){
+    const m=unitMeaning(v,u);
+    if(meaningVisible()&&m&&m.vi){el.textContent=m.vi;el.hidden=false;}
+    else{el.textContent='';el.hidden=true;}
+  }
+  document.querySelectorAll('button[onclick="toggleMeaningPractice()"]').forEach(b=>{
+    b.textContent=meaningVisible()?'Ẩn nghĩa':'Hiện nghĩa';
+    b.classList.toggle('on',meaningVisible());
+  });
 };
 /* ----- Nghe chép ----- */
 function dictationChunks(text){
@@ -2143,7 +2170,7 @@ window.checkDictation=()=>{
   const input=($('#dic-input')||{}).value||'';
   if(!input.trim()){toast('Anh gõ câu nghe được trước nhé');return;}
   const r=compareDictation(input,target.text);
-  practice.checked=true;
+  practice.checked=true;revealMeaning(v,u);
   const p=progressOf(v);
   const prev=p.answers[u.first]&&p.answers[u.first].dictation;
   p.answers[u.first]={...(p.answers[u.first]||{}),score:r.score,at:Date.now(),
@@ -2158,7 +2185,7 @@ window.checkDictation=()=>{
     setTimeout(()=>{
       if(S.mode!=='dictation'||S.videoId!==v.id)return;
       if(!practice.whole&&target.chunk<target.total-1){
-        practice.chunkIdx++;practice.hintWords=0;practice.hintLetters=0;practice.checked=false;practice.dirty=false;
+        practice.chunkIdx++;practice.hintWords=0;practice.hintLetters=0;practice.checked=false;practice.meaningShown=false;practice.dirty=false;
         renderPracticeStage(v);practiceReplay();
       }else{
         practice.dirty=false;nextCue();
@@ -2169,10 +2196,10 @@ window.checkDictation=()=>{
 };
 window.showDictationAnswer=()=>{
   const v=videoById(S.videoId),u=currentUnit(v),target=dictationTarget(u);
-  practice.checked=true;
+  practice.checked=true;revealMeaning(v,u);
   const box=$('#dic-result');
   if(box)box.innerHTML='<div class="dic-result"><p lang="de" style="font-size:21px;font-weight:650;line-height:1.55">'
-    +esc(target.text)+'</p>'+meaningLine(v,u)+'</div>';
+    +esc(target.text)+'</p></div>';
 };
 /* ----- Đục lỗ ----- */
 const STOPWORDS=new Set(['der','die','das','den','dem','des','ein','eine','einen','einem','einer','und','oder','aber','ist','sind','war','waren','ich','du','er','sie','es','wir','ihr','nicht','auch','mit','von','zu','in','im','am','an','auf','für','als','so','da','ja','nein','sich','mein','meine','dein','deine','sein','seine','haben','hat','habe','wird','werden','kann','muss','noch','nur','schon','sehr','wie','was','wo','wenn','dann','doch','mal','beim','vom','zur','zum','ins','ans']);
@@ -2269,7 +2296,7 @@ window.checkCloze=()=>{
     if(ok)right++;
   });
   const score=Math.round(right/inputs.length*100);
-  practice.checked=true;
+  practice.checked=true;revealMeaning(v,u);
   const p=progressOf(v);
   const prev=p.answers[u.first]&&p.answers[u.first].cloze;
   p.answers[u.first]={...(p.answers[u.first]||{}),score:Math.max(p.answers[u.first]?.score||0,score),
@@ -2290,6 +2317,7 @@ window.showClozeAnswer=()=>{
     i.value=i.dataset.answer||'';i.classList.add('right');i.classList.remove('wrong');
   });
   sizeClozeInputs();clozeCount();practice.checked=true;
+  revealMeaning(videoById(S.videoId),currentUnit(videoById(S.videoId)));
 };
 /* ----- Shadowing ----- */
 function renderShadowingStage(host,v,u){
@@ -2357,6 +2385,7 @@ async function startShadowingRecord(){
       stream.getTracks().forEach(t=>t.stop());
       if(recordedUrl)URL.revokeObjectURL(recordedUrl);
       recordedUrl=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType||'audio/webm'}));
+      practice.checked=true;practice.meaningShown=true;
       setRec(false);
       if(S.mode==='shadowing'&&S.videoId===v.id)renderPracticeStage(v);
     };
@@ -2372,6 +2401,7 @@ async function startShadowingRecord(){
   const finishScore=heard=>{
     if(scored)return;scored=true;
     const r=compareDictation(heard||'',u.text);
+    practice.checked=true;practice.meaningShown=true;
     practice.shadowScore=heard?r.score:0;
     practice.shadowHeard=heard||'';
     const p=progressOf(v);
