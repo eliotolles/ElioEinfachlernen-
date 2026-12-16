@@ -209,6 +209,8 @@ body.dark .discuss-btn{background:#f3f4f6;color:#111}
 .vocab-item .save-btn{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:var(--muted);flex:none}
 .vocab-item .save-btn:hover{background:var(--soft);color:var(--ink)}
 .vocab-item .save-btn svg{width:17px;height:17px}
+.vocab-more{width:100%;margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--soft);color:var(--ink);font-weight:650;cursor:pointer}
+.vocab-more:hover{filter:brightness(.97)}
 .skeleton{border-radius:8px;background:linear-gradient(90deg,var(--soft) 25%,var(--soft2) 50%,var(--soft) 75%);
   background-size:200% 100%;animation:sk 1.2s infinite;height:15px;margin:11px 0}
 @keyframes sk{to{background-position:-200% 0}}
@@ -1682,6 +1684,7 @@ window.backToWatch=()=>{
 };
 /* ---------- cột phải: ý chính + từ vựng + thảo luận AI ---------- */
 let analysisLoadingId=null;
+let vocabExpandedFor=null;
 let chatState={videoId:null,messages:[]};
 function renderAiColumn(v){
   const host=$('#ai-column');if(!host)return;
@@ -1699,7 +1702,7 @@ function renderAiColumn(v){
     +'<span class="rec">Đề xuất</span></button></div>'
     +'<div class="ai-card"><h3>'+ICONS.bookmark+'Từ vựng đáng chú ý</h3>'
     +(a&&a.vocab&&a.vocab.length
-      ?a.vocab.map((w,i)=>'<div class="vocab-item"><div class="vocab-main">'
+      ?(vocabExpandedFor===v.id?a.vocab:a.vocab.slice(0,8)).map((w,i)=>'<div class="vocab-item"><div class="vocab-main">'
           +'<div class="vocab-word" lang="de">'+esc(w.word)
           +(w.ipa?'<span class="ipa">'+esc(w.ipa)+'</span>':'')
           +(w.type?'<span class="ipa">'+esc(w.type)+'</span>':'')+'</div>'
@@ -1708,13 +1711,17 @@ function renderAiColumn(v){
             +esc(String(w.word).replace(/^(der|die|das)\s+/i,'')).replace(/'/g,"\\'")+'\')">'+ICONS.speaker+'</button>'
           +'<button class="save-btn" title="Lưu từ" aria-label="Lưu từ" onclick="saveVocabWord('+i+')">'+ICONS.bookmark+'</button>'
           +'</div>').join('')
+        +(a.vocab.length>8?'<button class="vocab-more" onclick="toggleVocabMore()">'
+          +(vocabExpandedFor===v.id?'Thu gọn':'Xem thêm '+(a.vocab.length-8)+' từ')+'</button>':'')
+        +(a.vocab.length<15&&hasCues?'<p class="note">AI đang bổ sung thêm từ vựng đáng chú ý…</p>':'')
       :hasCues?'<div class="skeleton" style="width:60%"></div><div class="skeleton" style="width:86%"></div>'
           +'<div class="skeleton" style="width:74%"></div><p class="note">AI đang trích từ vựng đáng chú ý…</p>'
         :'<p class="note">Chưa có phụ đề để trích từ vựng.</p>')
     +(a?'<div class="btn-row"><button class="btn ghost" onclick="analyzeVideo(true)">Phân tích lại</button></div>':'')
     +'</div>';
-  if(hasCues&&!a)analyzeVideo(false);
+  if(hasCues&&(!a||((a.vocab||[]).length<15&&!a.upgradeAttempted)))analyzeVideo(false,!!a);
 }
+window.toggleVocabMore=()=>{const v=videoById(S.videoId);vocabExpandedFor=vocabExpandedFor===v.id?null:v.id;renderAiColumn(v);};
 window.saveVocabWord=i=>{
   const v=videoById(S.videoId),a=progressOf(v).analysis;
   const w=a&&a.vocab&&a.vocab[i];if(!w)return;
@@ -1726,11 +1733,13 @@ window.saveVocabWord=i=>{
   if(!old.word)recordActivity('words');
   scheduleSync();toast('Đã lưu "'+w.word+'" vào Bộ từ');
 };
-async function analyzeVideo(force){
+async function analyzeVideo(force,upgrade){
   const v=videoById(S.videoId);
   if(!v||!v.cues||!v.cues.length||analysisLoadingId===v.id)return;
   const p=progressOf(v);
-  if(p.analysis&&!force)return;
+  if(p.analysis&&!force&&!upgrade)return;
+  if(upgrade&&p.analysis){if((p.analysis.vocab||[]).length>=15||p.analysis.upgradeAttempted)return;
+    p.analysis.upgradeAttempted=Date.now();scheduleSync();}
   analysisLoadingId=v.id;
   try{
     const units=unitsOf(v);
@@ -1740,19 +1749,24 @@ async function analyzeVideo(force){
       transcript=head+' … '+tail;
     }
     const text=await ai(
-      'Bạn là trợ lý học tiếng Đức cho người Việt trình độ B1. Đọc phụ đề video sau và trả về JSON duy nhất: '
+      'Bạn là trợ lý học tiếng Đức cho người Việt trình độ B1-B2. Đọc phụ đề video sau và trả về JSON duy nhất: '
       +'{"mainPoints":["4 ý chính của video, mỗi ý một câu tiếng Việt ngắn gọn, cụ thể theo nội dung"],'
       +'"vocab":[{"word":"từ hoặc cụm tiếng Đức đáng học, kèm der/die/das nếu là danh từ","ipa":"phiên âm IPA","type":"loại từ","meaning":"nghĩa tiếng Việt ngắn"}]}. '
-      +'vocab gồm đúng 5 từ/cụm hữu ích nhất cho người học B1, ưu tiên từ xuất hiện trong video. '
+      +'vocab gồm 18 từ/cụm (tối thiểu 15, tối đa 20) hữu ích nhất cho người học B1-B2, ưu tiên từ xuất hiện trong video, không trùng nhau, tránh từ quá cơ bản. '
       +'Tiêu đề video: "'+v.title+'". Phụ đề: '+transcript,
       'listening.analyze');
     const d=parseJSON(text);
     if(!d||!Array.isArray(d.mainPoints)||!Array.isArray(d.vocab))
       throw new Error('AI chưa trả phân tích hợp lệ');
-    p.analysis={at:Date.now(),
+    const fresh=d.vocab.map(w=>({word:String(w.word||''),ipa:String(w.ipa||''),
+        type:String(w.type||''),meaning:String(w.meaning||w.meaning_vi||'')}))
+      .filter(w=>w.word&&w.meaning);
+    const seen=new Set(),merged=[];
+    [...fresh,...((p.analysis&&p.analysis.vocab)||[])].forEach(w=>{
+      const k=String(w.word).toLowerCase();if(seen.has(k))return;seen.add(k);merged.push(w);});
+    p.analysis={at:Date.now(),vocabVersion:2,
       mainPoints:d.mainPoints.slice(0,4).map(String),
-      vocab:d.vocab.slice(0,5).map(w=>({word:String(w.word||''),ipa:String(w.ipa||''),
-        type:String(w.type||''),meaning:String(w.meaning||w.meaning_vi||'')}))};
+      vocab:merged.slice(0,20)};
     scheduleSync();
     if(S.screen==='player'&&S.videoId===v.id&&S.mode==='watch')renderAiColumn(v);
   }catch(e){
