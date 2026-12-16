@@ -223,6 +223,32 @@ input,select,textarea{font:inherit;color:inherit}
 .rich li{margin:4px 0}
 .row .del-x{flex:none;width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:#b0a89a;font-size:22px;line-height:1;cursor:pointer}
 .row .del-x:active{background:#f3e2dd;color:#b3402e}
+/* Màn hình rộng/thấp (máy tính, điện thoại nằm ngang): video 16:9 theo hết
+   chiều ngang sẽ cao hơn cả màn hình và đẩy tab/phụ đề ra ngoài. Giới hạn
+   chiều cao video, căn giữa, phần còn lại (tab, nút, thẻ câu, phụ đề) luôn
+   nhìn thấy; transcript cuộn trong vùng riêng của nó. */
+.player-screen{background:#141414}
+.panel{background:var(--bg)}
+@media (min-width:760px){
+  .video-box{width:min(100%,calc(52dvh*16/9));max-height:52dvh;margin:0 auto}
+  .mode-tabs,.ctl-circles,.transcript,.sentence-wrap,.player-bar,.echo-bar,.panel{
+    width:min(100%,980px);margin-left:auto;margin-right:auto}
+  .topbar,.scroll{width:min(100%,1100px);margin-left:auto;margin-right:auto}
+  .grid{grid-template-columns:repeat(3,1fr)}
+  .bottomnav{left:50%;right:auto;transform:translateX(-50%);width:min(100%,720px);
+    border:1px solid var(--line);border-bottom:0;border-radius:20px 20px 0 0}
+  .login-wrap{width:min(100%,480px);margin:0 auto}
+  .sheet-back{justify-content:center}
+  .sheet{max-width:640px}
+}
+@media (min-width:1400px){.grid{grid-template-columns:repeat(4,1fr)}}
+@media (max-height:560px){
+  .video-box{width:min(100%,calc(38dvh*16/9));max-height:38dvh;margin:0 auto}
+  .mode-tabs button{padding:8px 2px 7px}
+  .ctl-circles{padding:6px 26px 2px}
+  .ctl-circles .round{width:44px;height:44px}
+  .player-bar{padding-top:4px}
+}
 </style>
 </head>
 <body>
@@ -805,7 +831,7 @@ function renderPlayer(app){
   const meaning=prefs().meaning!==false;
   const hasCues=v.cues&&v.cues.length;
   const missingVi=hasCues&&unitsOf(v).some(u=>!unitMeaning(v,u));
-  app.innerHTML='<div class="screen">'
+  app.innerHTML='<div class="screen player-screen">'
     +'<div class="player-top"><button class="icon-btn" onclick="backFromPlayer()" aria-label="Quay lại">'+ICONS.back+'</button>'
     +'<div class="player-title">'+esc(v.title)+'</div>'
     +'<button class="icon-btn" onclick="pinCurrent()" aria-label="Lưu câu">'+ICONS.star+'</button></div>'
