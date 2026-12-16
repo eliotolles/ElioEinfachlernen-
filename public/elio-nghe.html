@@ -150,10 +150,14 @@ body.dark .switch.on::after{background:#111}
 .auto-translate svg{width:19px;height:19px}
 .auto-translate{display:flex;align-items:center;gap:7px;color:var(--muted)}
 .speed-wrap{position:relative}
-.speed-pill{background:var(--soft);border-radius:999px;padding:6px 12px;font-size:13.5px;font-weight:700}
+.speed-pill{display:inline-flex;align-items:center;gap:5px;background:#EEF0F4;border-radius:999px;padding:8px 15px;font-size:15px;font-weight:650;color:#111827;line-height:1;transition:background .15s}
+.speed-pill:hover{background:#E3E6EE}
+.speed-pill .chev{font-size:11px;color:#8A919E;font-weight:700;transform:translateY(1px)}
+body.dark .speed-pill{background:#2a2d36;color:#f3f4f6}
+body.dark .speed-pill:hover{background:#343945}
 .speed-menu{position:absolute;right:0;top:calc(100% + 6px);background:var(--card);border:1px solid var(--line);
-  border-radius:12px;box-shadow:var(--shadow);padding:6px;z-index:30;min-width:96px}
-.speed-menu button{display:block;width:100%;text-align:left;padding:8px 12px;border-radius:8px;font-size:14px;font-weight:600}
+  border-radius:16px;box-shadow:var(--shadow);padding:6px;z-index:30;min-width:104px}
+.speed-menu button{display:block;width:100%;text-align:left;padding:9px 13px;border-radius:11px;font-size:14.5px;font-weight:600}
 .speed-menu button:hover{background:var(--soft)}
 .speed-menu button.on{background:#000;color:#fff}
 .w{text-decoration:underline dotted;text-underline-offset:4px;text-decoration-color:#b9becb;cursor:pointer;border-radius:4px}
@@ -1583,9 +1587,10 @@ function updateCurrentCard(v){
          :meaning?'<div class="current-vi" data-current-vi>Chưa có nghĩa tiếng Việt cho câu này</div>':'')
       :'<div class="current-de">Chưa có phụ đề cho video này</div>')
     +'</div><div class="current-tools"><div class="current-tools-row">'
+    +'<button class="tool" title="Giải thích câu" aria-label="Giải thích câu" onclick="explainCurrent()">'+ICONS.spark+'</button>'
     +'<span class="auto-translate" title="Tự động dịch phụ đề">'+ICONS.translate
     +'<button class="switch'+(prefs().autoTranslate!==false?' on':'')+'" aria-label="Tự động dịch phụ đề" title="Tự động dịch phụ đề" onclick="toggleAutoTranslatePlayer()"></button></span>'
-    +'<span class="speed-wrap"><button class="speed-pill" onclick="toggleSpeedMenu(event)">'+SPEEDS[speedIdx]+'x⌄</button>'
+    +'<span class="speed-wrap"><button class="speed-pill" onclick="toggleSpeedMenu(event)">'+SPEEDS[speedIdx]+'x<span class="chev">⌄</span></button>'
     +'<span id="speed-menu-host"></span></span>'
     +'</div><div class="current-tools-row">'
     +'<button class="tool" title="Câu trước" aria-label="Câu trước" onclick="prevCue()">'+ICONS.prev+'</button>'
@@ -1593,7 +1598,6 @@ function updateCurrentCard(v){
     +'<button class="tool" title="Câu sau" aria-label="Câu sau" onclick="nextCue()">'+ICONS.next+'</button>'
     +'<button class="tool'+(repeatOn?' on':'')+'" id="repeat-btn" title="Lặp câu" aria-label="Lặp câu" onclick="toggleRepeat()">'+ICONS.repeat+'</button>'
     +'<button class="tool" title="Ghim câu" aria-label="Ghim câu" onclick="pinCurrent()">'+ICONS.pin+'</button>'
-    +'<button class="tool" title="Giải thích câu" aria-label="Giải thích câu" onclick="explainCurrent()">'+ICONS.spark+'</button>'
     +'</div></div></div>';
   host.querySelectorAll('.w').forEach(w=>w.onclick=()=>lookupWord(w.dataset.word,u?u.first:0));
 }
