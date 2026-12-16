@@ -300,20 +300,24 @@ body.dark .mode-pillbar button.on{background:#f3f4f6;color:#111}
   display:grid;place-items:center;color:var(--muted);font-size:20px}
 .sheet .x:hover{background:var(--soft)}
 .rich{line-height:1.65;font-size:15.5px}
-.rich h4{margin:18px 0 6px;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.rich h4:first-child{margin-top:4px}
-.rich p{margin:0 0 10px}
-.rich ul{margin:0 0 10px;padding-left:20px}
-.rich li{margin:4px 0}
+.rich h4{margin:16px 0 7px;font-size:15px;font-weight:750;color:var(--ink)}
+.rich h4:first-child{margin-top:2px}
+.rich p{margin:0 0 9px}
+.rich p:last-child{margin-bottom:0}
+.rich ul,.rich ol{margin:0 0 10px;padding-left:21px}
+.rich ul:last-child,.rich ol:last-child{margin-bottom:0}
+.rich li{margin:5px 0;line-height:1.6}
+.rich strong{font-weight:750}
 .chat-drawer{background:var(--card);width:min(100%,560px);height:min(86dvh,760px);border-radius:22px;
   box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden;animation:rise .28s ease both}
 .chat-head{display:flex;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid var(--line)}
 .chat-head .t{flex:1;font-weight:750;font-size:16.5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chat-body{flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:12px}
-.chat-msg{max-width:86%;padding:11px 15px;border-radius:16px;line-height:1.6;font-size:15px;white-space:pre-wrap}
-.chat-msg.me{align-self:flex-end;background:#000;color:#fff;border-bottom-right-radius:5px}
+.chat-body{flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:12px;scroll-behavior:smooth}
+.chat-msg{max-width:88%;padding:12px 16px;border-radius:16px;line-height:1.65;font-size:15px;overflow-wrap:anywhere}
+.chat-msg.me{align-self:flex-end;background:#000;color:#fff;border-bottom-right-radius:5px;white-space:pre-wrap}
 body.dark .chat-msg.me{background:#f3f4f6;color:#111}
 .chat-msg.ai{align-self:flex-start;background:var(--soft);border-bottom-left-radius:5px}
+.chat-msg.ai .rich{font-size:15px}
 .chat-input{display:flex;gap:9px;padding:14px 16px;border-top:1px solid var(--line)}
 .chat-input input{flex:1;border:1.5px solid var(--line);border-radius:999px;padding:11px 17px;outline:none;
   background:var(--card);color:var(--ink);min-width:0}
@@ -519,30 +523,55 @@ function parseJSON(text){
   if(a>=0&&b>a){try{return JSON.parse(clean.slice(a,b+1))}catch(e){}}
   return null;
 }
+function inlineMd(s){
+  return esc(String(s==null?'':s).trim())
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/__([^_]+)__/g,'<strong>$1</strong>')
+    .replace(/`([^`]+)`/g,'<strong>$1</strong>');
+}
 function richValue(val){
+  if(Array.isArray(val)){
+    const items=val.filter(x=>String(x==null?'':x).trim());
+    if(!items.length)return '';
+    return '<ul>'+items.map(x=>'<li>'+(x&&typeof x==='object'?richValue(x):inlineMd(x))+'</li>').join('')+'</ul>';
+  }
+  if(val&&typeof val==='object'){
+    return Object.entries(val).filter(([,x])=>String(x==null?'':x).trim())
+      .map(([k,x])=>'<h4>'+inlineMd(k)+'</h4>'+richValue(x)).join('');
+  }
   const s=String(val==null?'':val).trim();if(!s)return '';
-  const parts=s.split(/;\s+/).filter(Boolean);
-  if(parts.length>=3)return '<ul>'+parts.map(p=>'<li>'+esc(p.replace(/;$/,''))+'</li>').join('')+'</ul>';
-  return s.split(/\n+/).filter(Boolean).map(p=>'<p>'+esc(p)+'</p>').join('');
+  const nested=parseJSON(s);
+  if(nested&&typeof nested==='object')return richValue(nested);
+  return mdLines(s);
+}
+function mdLines(text){
+  const lines=String(text||'').replace(/```[a-z]*|```/gi,'').split(/\n/).map(l=>l.trim());
+  let html='',list=null,para=[];
+  const flushPara=()=>{if(para.length){html+='<p>'+para.map(inlineMd).join('<br>')+'</p>';para=[];}};
+  const flushList=()=>{if(list){html+='<'+list.tag+'>'+list.items.map(i=>'<li>'+inlineMd(i)+'</li>').join('')+'</'+list.tag+'>';list=null;}};
+  for(const line of lines){
+    if(!line){flushPara();flushList();continue;}
+    const bullet=line.match(/^[-•*]\s+(.*)$/);
+    const numbered=line.match(/^\d+[.)]\s+(.*)$/);
+    if(bullet||numbered){
+      flushPara();
+      const tag=numbered?'ol':'ul';
+      if(!list||list.tag!==tag){flushList();list={tag,items:[]};}
+      list.items.push((bullet||numbered)[1]);continue;
+    }
+    flushList();
+    const heading=line.match(/^#{1,4}\s+(.*)$/)||line.match(/^\*\*([^*]{2,60})\*\*[:：]?\s*(.*)$/);
+    if(heading){flushPara();html+='<h4>'+inlineMd(heading[1])+'</h4>'+(heading[2]?'<p>'+inlineMd(heading[2])+'</p>':'');continue;}
+    const labelled=line.match(/^([^:：]{2,40})[:：]\s+(.+)$/);
+    if(labelled&&!/^https?$/i.test(labelled[1])){flushPara();html+='<p><strong>'+inlineMd(labelled[1])+':</strong> '+inlineMd(labelled[2])+'</p>';continue;}
+    para.push(line);
+  }
+  flushPara();flushList();return html;
 }
 function richText(text){
   const obj=parseJSON(text);
-  if(obj&&typeof obj==='object'&&!Array.isArray(obj)){
-    return '<div class="rich">'+Object.entries(obj)
-      .filter(([,val])=>String(val==null?'':val).trim())
-      .map(([key,val])=>'<h4>'+esc(key)+'</h4>'+richValue(val)).join('')+'</div>';
-  }
-  const lines=String(text||'').replace(/\*\*/g,'').split(/\n+/).map(l=>l.trim()).filter(Boolean);
-  let html='',list=[];
-  const flush=()=>{if(list.length){html+='<ul>'+list.map(i=>'<li>'+esc(i)+'</li>').join('')+'</ul>';list=[];}};
-  for(const line of lines){
-    const head=line.match(/^#{0,3}\s*([^:：]{2,40})[:：]\s*(.*)$/);
-    if(/^[-•*]\s+/.test(line)){list.push(line.replace(/^[-•*]\s+/,''));continue;}
-    flush();
-    if(head)html+='<h4>'+esc(head[1])+'</h4>'+(head[2]?richValue(head[2]):'');
-    else html+='<p>'+esc(line)+'</p>';
-  }
-  flush();return '<div class="rich">'+html+'</div>';
+  if(obj&&typeof obj==='object')return '<div class="rich">'+richValue(obj)+'</div>';
+  return '<div class="rich">'+mdLines(text)+'</div>';
 }
 /* ---------- trạng thái ---------- */
 const S={user:null,mine:null,common:[],version:0,screen:'boot',tab:'home',
@@ -1808,8 +1837,10 @@ window.openAiChat=()=>{
       const history=chatState.messages.filter(m=>!m.pending).slice(-8)
         .map(m=>(m.role==='me'?'Học viên: ':'AI: ')+m.text).join('\n');
       const answer=await ai(
-        'Bạn là gia sư tiếng Đức thân thiện cho người Việt trình độ B1. Trả lời tiếng Việt, ngắn gọn, dễ hiểu; '
-        +'khi nhắc từ/câu tiếng Đức thì kèm nghĩa. Dựa vào video "'+v.title+'"'
+        'Bạn là gia sư tiếng Đức thân thiện cho người Việt trình độ B1. Trả lời bằng văn bản thường tiếng Việt, ngắn gọn, dễ hiểu. '
+        +'Trình bày đẹp: tiêu đề ngắn in đậm khi cần chia mục, gạch đầu dòng cho từng ý/cụm từ, cụm tiếng Đức kèm nghĩa tiếng Việt sau dấu gạch ngang. '
+        +'Tuyệt đối không trả JSON, không code block, không ngoặc nhọn, không dấu nháy bao quanh danh sách. '
+        +'Dựa vào video "'+v.title+'"'
         +(a&&a.mainPoints?'. Ý chính: '+a.mainPoints.join(' | '):'')
         +'. Phụ đề (trích): '+transcript+'\nHội thoại trước:\n'+history
         +'\nCâu hỏi mới của học viên: '+q,
@@ -1828,7 +1859,7 @@ function renderChat(){
   const body=$('#chat-body');if(!body)return;
   const v=videoById(S.videoId);
   body.innerHTML=(chatState.messages.length?chatState.messages.map(m=>
-      '<div class="chat-msg '+m.role+'">'+esc(m.text)+'</div>').join('')
+      '<div class="chat-msg '+m.role+'">'+(m.role==='ai'&&!m.pending?richText(m.text):esc(m.text))+'</div>').join('')
     :'<div class="chat-msg ai">Chào anh! Em đã đọc phụ đề video "'+esc(v?v.title:'')+'". '
       +'Anh hỏi em về ý chính, một từ khó, cấu trúc ngữ pháp, hoặc nhờ em đặt câu hỏi kiểm tra hiểu bài nhé.</div>');
   body.scrollTop=body.scrollHeight;
@@ -1851,7 +1882,7 @@ window.explainCurrent=async()=>{
   openSheet('<h3>Giải thích câu</h3><p lang="de" style="font-size:18px;font-weight:650;line-height:1.5">'+esc(c.text)+'</p>'
     +(m&&m.vi?'<p class="note">'+esc(m.vi)+'</p>':'')+'<div class="spinner"></div>');
   try{
-    const text=await ai('Giải thích câu tiếng Đức sau cho người Việt học trình độ B1. Trả lời tiếng Việt, ngắn gọn theo 3 phần: Nghĩa tự nhiên; Từ vựng quan trọng (từ, giống/quán từ nếu có, nghĩa); Ngữ pháp đáng chú ý trong câu. Câu: "'+c.text+'"'+(m&&m.vi?' Nghĩa tham khảo: "'+m.vi+'"':''));
+    const text=await ai('Giải thích câu tiếng Đức sau cho người Việt học trình độ B1. Trả lời bằng văn bản thường tiếng Việt, ngắn gọn, trình bày đẹp đúng 3 mục với tiêu đề in đậm: **Nghĩa tự nhiên**, **Từ vựng quan trọng** (gạch đầu dòng từng từ: từ kèm der/die/das nếu là danh từ, nghĩa tiếng Việt), **Ngữ pháp đáng chú ý** (gạch đầu dòng từng điểm). Tuyệt đối không trả JSON, không code block, không ngoặc nhọn. Câu: "'+c.text+'"'+(m&&m.vi?' Nghĩa tham khảo: "'+m.vi+'"':''));
     openSheet('<h3>Giải thích câu</h3><p lang="de" style="font-size:18px;font-weight:650;line-height:1.5">'+esc(c.text)+'</p>'
       +richText(text)
       +'<div class="btn-row"><button class="btn soft" onclick="pinCurrent()">Ghim câu này</button>'
@@ -1868,14 +1899,16 @@ window.lookupWord=async(word,cueIdx)=>{
   try{
     const text=await ai('Tra từ tiếng Đức "'+word+'" trong câu: "'+(c?c.text:'')+'". Trả về JSON duy nhất: {"word":"dạng gốc kèm quán từ der/die/das nếu là danh từ","ipa":"phiên âm IPA","type":"loại từ","meaning_vi":"nghĩa tiếng Việt trong ngữ cảnh này","example_de":"một câu ví dụ ngắn","example_vi":"nghĩa câu ví dụ","note":"ghi chú ngắn nếu có, không có để trống"}','dictionary.lookup');
     const d=parseJSON(text)||{};
-    lastLookup={word:d.word||word,ipa:d.ipa||'',type:d.type||'',meaning:d.meaning_vi||text,
-      example:d.example_de||'',exampleVi:d.example_vi||'',note:d.note||'',context:c?c.text:'',videoId:v?v.id:'',youtubeId:v?v.youtubeId:'',videoTitle:v?v.title:'',source:'lookup'};
+    const plain=x=>Array.isArray(x)?x.join('; '):String(x==null?'':x);
+    lastLookup={word:plain(d.word)||word,ipa:plain(d.ipa),type:plain(d.type),
+      meaning:plain(d.meaning_vi||d.meaning)||(parseJSON(text)?'':String(text||'').replace(/[{}\[\]"]/g,'').trim()),
+      example:plain(d.example_de),exampleVi:plain(d.example_vi),note:plain(d.note),context:c?c.text:'',videoId:v?v.id:'',youtubeId:v?v.youtubeId:'',videoTitle:v?v.title:'',source:'lookup'};
     const bare=String(lastLookup.word).replace(/^(der|die|das)\s+/i,'');
     openModal('<div class="word-popup"><button class="x" onclick="closeModal()" aria-label="Đóng">×</button>'
       +'<div class="word-lemma" lang="de">'+esc(lastLookup.word)
       +'<button class="speak" aria-label="Nghe phát âm" onclick="speakGerman(\''+esc(bare).replace(/'/g,"\\'")+'\')">'+ICONS.speaker+'</button></div>'
       +((lastLookup.ipa||lastLookup.type)?'<div class="word-meta">'+esc([lastLookup.ipa,lastLookup.type].filter(Boolean).join(' · '))+'</div>':'')
-      +'<div class="word-meaning">'+esc(lastLookup.meaning)+'</div>'
+      +'<div class="word-meaning">'+inlineMd(lastLookup.meaning)+'</div>'
       +(c?'<p class="note" lang="de" style="margin-top:10px">Trong câu: '+esc(c.text)+'</p>':'')
       +(lastLookup.example?'<div class="word-example"><div lang="de">'+esc(lastLookup.example)+'</div>'
         +(lastLookup.exampleVi?'<div class="vi">'+esc(lastLookup.exampleVi)+'</div>':'')+'</div>':'')
