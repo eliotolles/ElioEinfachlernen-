@@ -530,7 +530,7 @@ function unitsOf(v){
     else{cur.last=i;cur.end=c.end;cur.text=cleanCueText(cur.text+' '+text);}
     const next=v.cues[i+1];
     const nextText=next?cleanCueText(next.text):'';
-    /* Gộp đủ câu như APK (dấu kết câu / lặng >1.4s / >190 ký tự / >11s),
+    /* Gộp đủ câu như APK (dấu kết câu / lặng >1.4s), ưu tiên trọn câu kể cả câu dài,
        nhưng "..." hay "…" là ngắt quãng chứ chưa hết câu, và cue sau bắt đầu
        bằng chữ thường/dấu câu thì vẫn là phần nối tiếp của cùng một câu. */
     const ellipsis=/(?:\.\.\.|…)["'”’)]?\s*$/.test(text);
@@ -539,7 +539,12 @@ function unitsOf(v){
       ||/\b(?:und|oder|aber|denn|weil|dass|wenn|als|ob|die|der|das|den|dem|des|ein|eine|einen|einem|einer|im|am|an|in|auf|mit|von|zu|für|ist|sind|war|hat|haben|wird|werden|kann|muss|nicht|auch|noch|so|wie)$/i.test(text);
     const continues=!!next&&(/^[a-zäöüß0-9,;:)]/.test(nextText)||incomplete);
     const longGap=next&&(next.start-c.end>1.4)&&!continues;
-    const tooLong=cur.text.length>190||(cur.end-cur.start>11);
+    /* Ưu tiên câu trọn vẹn theo dấu kết câu kể cả câu dài nhiều cue:
+       không cắt cụt giữa chừng vì 190 ký tự/11 giây như trước. Chỉ khi câu
+       không có dấu kết quá lâu mới cắt, và cắt ở ranh giới cụm hợp lý
+       (sau dấu phẩy hoặc trước liên từ) để phần hiển thị vẫn trọn ý. */
+    const clauseBoundary=/[,;:]$/.test(text)||/^(?:und|oder|aber|denn|weil|dass|wenn|als|ob)\b/i.test(nextText);
+    const tooLong=(cur.text.length>340||(cur.end-cur.start>22))&&clauseBoundary&&!incomplete;
     if((endsSentence&&!continues)||longGap||tooLong||!next){units.push(cur);cur=null;}
   });
   units.forEach((u,idx)=>u.idx=idx);
