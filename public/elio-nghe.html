@@ -1391,7 +1391,7 @@ function renderAdd(app){
 /* ---------- trình phát YouTube (iframe + postMessage) ---------- */
 let YT=null,tickTimer=null,activeCue=-1,activeVideoId=null,playing=false;
 const SPEEDS=[0.5,0.75,1,1.25,1.5,2];
-let speedIdx=2,repeatOn=false,manualScrollAt=0,segmentStopAt=null,segmentRate=null;
+let speedIdx=2,repeatOn=false,manualScrollAt=0,segmentStopAt=null,segmentRate=null,segmentGraceUntil=0;
 let recorder=null,recordedUrl=null,recognition=null,autoEcho=false,echoArmed=false;
 const autoCaptionTried=new Set();
 let ytState={time:0,duration:0,ready:false};
@@ -1417,9 +1417,13 @@ window.addEventListener('message',e=>{
   let data=e.data;
   if(typeof data==='string'){try{data=JSON.parse(data);}catch(err){return;}}
   if(!data||typeof data!=='object')return;
-  if(data.event==='onReady'){ytState.ready=true;ytCommand('playVideo');}
+  if(data.event==='onReady'){
+    ytState.ready=true;
+    const v=videoById(S.videoId),u=v?currentUnit(v):null;
+    if(S.mode!=='watch'&&u)playSegment(u);else ytCommand('playVideo');
+  }
   if(data.event==='infoDelivery'&&data.info){
-    if(typeof data.info.currentTime==='number')ytState.time=data.info.currentTime;
+    if(typeof data.info.currentTime==='number'){ytState.time=data.info.currentTime;ytState.at=Date.now();}
     if(typeof data.info.duration==='number')ytState.duration=data.info.duration;
     if(typeof data.info.playerState==='number')setPlaying(data.info.playerState===1);
   }
@@ -1454,8 +1458,12 @@ window.retryVideo=()=>{
 };
 function initYouTube(v){
   const host=$('#yt-player');if(!host||!v)return;
-  ytState={time:0,duration:0,ready:false};
+  ytState={time:0,duration:0,ready:false,at:0};
+  const practiceUnit=S.mode!=='watch'?currentUnit(v):null;
+  const practiceSeg=practiceUnit?practiceSegment(v,practiceUnit):null;
+  if(practiceSeg)segmentStopAt=practiceSeg.end+0.25;
   const startAt=S.pendingSeek!=null?S.pendingSeek
+    :practiceSeg?practiceSeg.start
     :(v.cues&&v.cues[progressOf(v).index]?v.cues[progressOf(v).index].start:0);
   S.pendingSeek=null;
   const params=new URLSearchParams({
@@ -1469,9 +1477,12 @@ function initYouTube(v){
   YT={
     playVideo:()=>ytCommand('playVideo'),
     pauseVideo:()=>ytCommand('pauseVideo'),
-    seekTo:t=>{ytState.time=t;ytCommand('seekTo',[t,true]);},
+    seekTo:t=>{ytState.time=t;ytState.at=Date.now();ytCommand('seekTo',[t,true]);},
     setPlaybackRate:r=>ytCommand('setPlaybackRate',[r]),
-    getCurrentTime:()=>ytState.time,
+    /* Ngoại suy thời gian giữa hai lần YouTube báo currentTime để dừng đúng cuối đoạn,
+       không chờ báo cáo kế tiếp rồi mới dừng khi đã sang câu sau. */
+    getCurrentTime:()=>ytState.time+(playing&&ytState.at
+      ?Math.min(1,(Date.now()-ytState.at)/1000)*(segmentRate||SPEEDS[speedIdx]):0),
     getDuration:()=>ytState.duration,
     destroy:()=>{const f=$('#yt-frame');if(f)f.remove();}
   };
@@ -1497,11 +1508,24 @@ function initYouTube(v){
   startTick(v);
 }
 function currentUnit(v){return v?unitAt(v,Math.max(0,activeCue)):null;}
+/* Đoạn đang luyện: Nghe chép theo cụm thì chỉ cụm đó, còn lại nguyên câu. */
+function practiceSegment(v,u){
+  if(!u)return null;
+  if(S.mode==='dictation'&&!practice.whole){
+    const t=dictationTarget(u);
+    if(t&&typeof t.start==='number'&&typeof t.end==='number')return{start:t.start,end:t.end};
+  }
+  return{start:u.start,end:u.end};
+}
 function playSegment(u,rate){
   if(!u||!YT)return;
-  segmentStopAt=u.end;
+  const v=videoById(S.videoId);
+  const seg=S.mode!=='watch'?practiceSegment(v,u):{start:u.start,end:u.end};
+  /* Trừ hao nhỏ ở cuối để không cắt chữ cuối, đầu lùi nhẹ để không mất chữ đầu. */
+  segmentStopAt=seg.end+0.25;
+  segmentGraceUntil=Date.now()+500;
   if(rate){segmentRate=rate;YT.setPlaybackRate(rate);}
-  YT.seekTo(Math.max(0,u.start),true);
+  YT.seekTo(Math.max(0,seg.start-0.12),true);
   YT.playVideo();
 }
 function startTick(v){
@@ -1510,8 +1534,15 @@ function startTick(v){
     if(!YT||S.screen!=='player')return;
     const t=YT.getCurrentTime();
     const timeEl=$('#ctl-time');if(timeEl)timeEl.textContent=clock(t);
-    if(segmentStopAt!=null&&t>=segmentStopAt){
-      const wasEcho=echoArmed||autoEcho;
+    /* Trong chế độ luyện luôn có mốc dừng của cụm/câu đang luyện, kể cả khi
+       anh tự bấm play trên video YouTube: tới cuối đoạn là tự dừng. */
+    let boundEnd=segmentStopAt;
+    if(boundEnd==null&&S.mode!=='watch'){
+      const seg=practiceSegment(v,currentUnit(v));
+      if(seg)boundEnd=seg.end+0.25;
+    }
+    if(boundEnd!=null&&playing&&Date.now()>segmentGraceUntil&&t>=boundEnd){
+      const wasEcho=segmentStopAt!=null&&(echoArmed||autoEcho);
       segmentStopAt=null;
       YT.pauseVideo();
       if(segmentRate){YT.setPlaybackRate(SPEEDS[speedIdx]);segmentRate=null;}
@@ -1519,6 +1550,9 @@ function startTick(v){
       return;
     }
     if(!v.cues||!v.cues.length)return;
+    /* Luyện thì câu đang luyện cố định tới khi anh bấm trước/sau, không để
+       video chạy trôi rồi tự đổi câu dưới tay anh. */
+    if(S.mode!=='watch')return;
     let idx=-1;
     for(let i=0;i<v.cues.length;i++){if(v.cues[i].start>t)break;if(t<v.cues[i].end+0.25)idx=i;}
     const cur=currentUnit(v);
@@ -1536,9 +1570,13 @@ function startTick(v){
         if(S.mode!=='watch'&&practice.followPlayback&&!practice.dirty)renderPracticeStage(v);
       }
     }
-  },220);
+  },120);
 }
-window.togglePlay=()=>{if(!YT)return;if(playing)YT.pauseVideo();else YT.playVideo();};
+window.togglePlay=()=>{
+  if(!YT)return;
+  if(S.mode!=='watch'){practicePlayPause();return;}
+  if(playing)YT.pauseVideo();else YT.playVideo();
+};
 window.backFromPlayer=()=>{stopPlayer();go(S.collectionId?'collection':'home');};
 /* ---------- modal / sheet ---------- */
 function openModal(html){
@@ -2033,11 +2071,19 @@ window.practiceReplaySlow=()=>{
 };
 window.practicePlayPause=()=>{
   const v=videoById(S.videoId),u=currentUnit(v);
-  if(playing){YT.pauseVideo();segmentStopAt=null;}
-  else if(u)playSegment(u);
+  if(!YT||!u)return;
+  if(playing){YT.pauseVideo();return;}
+  const seg=practiceSegment(v,u),t=YT.getCurrentTime();
+  /* Đang dừng giữa đoạn thì phát tiếp từ chỗ dừng, vẫn dừng ở cuối đoạn;
+     đã ở cuối đoạn hoặc ngoài đoạn thì phát lại từ đầu cụm/câu. */
+  if(seg&&t>seg.start&&t<seg.end-0.1){
+    segmentStopAt=seg.end+0.25;segmentGraceUntil=Date.now()+300;
+    YT.playVideo();
+  }else playSegment(u);
 };
 window.toggleWhole=()=>{
   practice.whole=!practice.whole;practice.chunkIdx=0;practice.checked=false;practice.meaningShown=false;practice.dirty=false;
+  segmentStopAt=null;if(YT&&playing)YT.pauseVideo();
   renderPracticeStage(videoById(S.videoId));
 };
 window.setClozeLevel=level=>{
@@ -2108,11 +2154,41 @@ function dictationChunks(text){
   }
   return chunks;
 }
+/* Mốc thời gian của từng cụm: chia thời gian mỗi cue cho các từ trong cue
+   theo độ dài từ, để phát đúng phần cụm đang gõ chứ không nguyên câu dài. */
+function chunkTiming(u,chunks,idx){
+  const v=videoById(S.videoId);
+  const count=s=>s.split(/\s+/).filter(Boolean).length;
+  let before=0;
+  for(let i=0;i<idx;i++)before+=count(chunks[i]);
+  const total=chunks.reduce((n,c)=>n+count(c),0);
+  const span=Math.max(0.1,u.end-u.start);
+  const fallback={start:u.start+span*before/Math.max(1,total),
+    end:u.start+span*(before+count(chunks[idx]))/Math.max(1,total)};
+  if(!v||!v.cues)return fallback;
+  const times=[];
+  for(let i=u.first;i<=u.last;i++){
+    const c=v.cues[i];if(!c)continue;
+    const words=cleanCueText(c.text).split(/\s+/).filter(Boolean);
+    if(!words.length)continue;
+    const weights=words.map(w=>w.length+1);
+    const sum=weights.reduce((a,b)=>a+b,0);
+    let at=c.start;
+    words.forEach((w,j)=>{
+      const dur=Math.max(0.05,c.end-c.start)*weights[j]/sum;
+      times.push({start:at,end:at+dur});at+=dur;
+    });
+  }
+  if(times.length!==total||!times[before])return fallback;
+  const last=times[Math.min(times.length-1,before+count(chunks[idx])-1)];
+  return{start:times[before].start,end:last.end};
+}
 function dictationTarget(u){
-  if(practice.whole)return{text:u.text,chunk:0,total:1};
+  if(practice.whole)return{text:u.text,chunk:0,total:1,start:u.start,end:u.end};
   const chunks=dictationChunks(u.text);
   const idx=Math.min(practice.chunkIdx,chunks.length-1);
-  return{text:chunks[idx],chunk:idx,total:chunks.length};
+  const t=chunkTiming(u,chunks,idx);
+  return{text:chunks[idx],chunk:idx,total:chunks.length,start:t.start,end:t.end};
 }
 function renderDictationStage(host,v,u){
   const target=dictationTarget(u);
