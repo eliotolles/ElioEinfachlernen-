@@ -362,6 +362,12 @@ body.dark .spinner{border-top-color:#f3f4f6}
 .hero-stats{display:flex;gap:10px;flex:none}
 .hero-stat{background:var(--soft);border-radius:16px;padding:14px 18px;text-align:center;min-width:104px}
 .hero-stat b{display:block;font-size:23px}.hero-stat span{font-size:12px;color:var(--muted);font-weight:650}
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.add-video-btn{width:auto;flex:none;padding:13px 22px;border-radius:999px;font-size:15.5px;
+  box-shadow:0 10px 26px rgba(17,24,39,.18)}
+.add-video-btn svg{width:19px;height:19px}
+.hero-actions{margin-top:16px}
+@media (max-width:760px){.page-head .add-video-btn{width:100%}}
 .goal-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;margin-top:14px}
 .goal-head{display:flex;justify-content:space-between;gap:14px;align-items:baseline;margin-bottom:10px}
 .goal-head b{font-size:16px}.goal-head span{color:var(--muted);font-size:13.5px;font-weight:650}
@@ -867,7 +873,8 @@ function renderHome(app){
   const contUnit=cont?unitAt(cont,Math.min((S.mine.progress[cont.id].index||0),Math.max(0,(cont.cues||[]).length-1))):null;
   app.innerHTML=shell('<div class="page">'
     +'<section class="home-hero"><div><h1>'+greet+', anh '+esc(name)+' 👋</h1>'
-    +'<div class="sub">Hôm nay mình nghe một chút nhé. Trang chủ này gom đúng việc cần làm tiếp theo, thư viện đầy đủ nằm ở mục Thư viện video.</div></div>'
+    +'<div class="sub">Hôm nay mình nghe một chút nhé. Trang chủ này gom đúng việc cần làm tiếp theo, thư viện đầy đủ nằm ở mục Thư viện video.</div>'
+    +'<div class="hero-actions"><button class="btn add-video-btn" onclick="go(\'add\')">'+ICONS.plus+' Thêm video</button></div></div>'
     +'<div class="hero-stats"><div class="hero-stat"><b>🔥 '+streakDays()+'</b><span>ngày liên tục</span></div>'
     +'<div class="hero-stat"><b>'+(today.exp||0)+' ⚡</b><span>EXP hôm nay</span></div>'
     +'<div class="hero-stat"><b>'+expOf()+'</b><span>EXP tổng</span></div></div></section>'
@@ -930,11 +937,12 @@ function renderLibrary(app){
   const done=prog.filter(p=>p.done).length,learning=prog.filter(p=>p.seen&&!p.done).length;
   const cont=allVideos().filter(v=>{const p=S.mine.progress[v.id];return p&&p.seen&&!p.done;}).slice(0,6);
   app.innerHTML=shell('<div class="page">'
-    +'<h1>Thư viện nghe</h1><div class="sub">'+allVideos().length+' video · phụ đề Đức – Việt · '+expOf()+' EXP</div>'
+    +'<div class="page-head"><div><h1>Thư viện nghe</h1><div class="sub">'+allVideos().length+' video · phụ đề Đức – Việt · '+expOf()+' EXP</div></div>'
+    +'<button class="btn add-video-btn" onclick="go(\'add\')">'+ICONS.plus+' Thêm video</button></div>'
     +'<div class="search">'+ICONS.search+'<input id="home-search" placeholder="Tìm bộ hoặc video" value="'+esc(S.query)+'"></div>'
     +'<div class="chips">'+CATEGORIES.map(([id,label])=>'<button class="chip'+(S.category===id?' on':'')
       +'" onclick="setCategory(\''+id+'\')">'+label+'<span class="n">'+catCount(id)+'</span></button>').join('')
-    +'<button class="chip" onclick="go(\'add\')">+ Thêm video</button></div>'
+    +'</div>'
     +'<div class="stats"><div class="stat"><b>'+done+'</b><span>Đã hoàn thành</span></div>'
     +'<div class="stat"><b>'+learning+'</b><span>Đang học</span></div>'
     +'<div class="stat"><b>'+(S.mine.cards||[]).length+'</b><span>Câu đã lưu</span></div>'
@@ -1256,16 +1264,25 @@ function youtubeIdOf(value){
       id=u.searchParams.get('v')||(u.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/?#]+)/)||[])[1];
     return /^[\w-]{11}$/.test(id||'')?id:null;}catch(e){return null;}
 }
+window.toggleNewCollection=()=>{
+  const choice=($('#add-collection-choice')||{}).value;
+  const field=$('#new-collection-field');if(field)field.style.display=choice==='__new__'?'':'none';
+  if(choice==='__new__'){const input=$('#add-collection');if(input)input.focus();}
+};
 function renderAdd(app){
-  const names=allCollections().map(c=>c.title);
+  const cols=allCollections();
   app.innerHTML=shell('<div class="page" style="max-width:760px">'
     +'<div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">'
     +'<button class="icon-btn" onclick="setTab(\'library\')" aria-label="Quay lại">'+ICONS.back+'</button>'
     +'<div><h1 style="font-size:21px">Thêm video</h1><div class="sub">Dán link YouTube, trang lấy phụ đề tiếng Đức cho anh</div></div></div>'
     +'<form id="add-form">'
     +'<div class="field"><label>Link YouTube</label><input id="add-url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" required></div>'
-    +'<div class="field"><label>Tên bộ</label><input id="add-collection" list="collection-names" placeholder="Video của tôi">'
-    +'<datalist id="collection-names">'+names.map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist></div>'
+    +'<div class="field"><label>Bộ sưu tập</label><select id="add-collection-choice" onchange="toggleNewCollection()">'
+    +'<option value="__none__">Không thuộc bộ nào</option>'
+    +cols.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.title)+'</option>').join('')
+    +'<option value="__new__">+ Tạo bộ mới…</option></select></div>'
+    +'<div class="field" id="new-collection-field" style="display:none"><label>Tên bộ mới</label>'
+    +'<input id="add-collection" placeholder="Ví dụ: Video của tôi"></div>'
     +'<div style="display:flex;gap:10px"><div class="field" style="flex:1"><label>Cấp độ</label>'
     +'<select id="add-level">'+['A1','A2','B1','B2','C1'].map(l=>'<option'+(l==='B1'?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
     +'<div class="field" style="flex:1"><label>Nguồn</label><select id="add-category">'
@@ -1282,14 +1299,23 @@ function renderAdd(app){
     btn.disabled=true;btn.textContent='Đang lấy thông tin video…';
     try{
       let title=(await getTitle(id))||('YouTube · '+id);
-      const colName=$('#add-collection').value.trim()||'Video của tôi';
       const category=$('#add-category').value,level=$('#add-level').value;
-      let col=S.mine.collections.find(c=>c.title.toLowerCase()===colName.toLowerCase());
-      if(!col){col={id:crypto.randomUUID(),kind:'collection',title:colName,category,createdAt:Date.now()};
-        S.mine.collections.push(col);}
-      let v=S.mine.videos.find(x=>x.youtubeId===id&&x.collectionId===col.id);
-      if(!v){v={id:crypto.randomUUID(),kind:'video',youtubeId:id,title,collectionId:col.id,
-        collection:col.title,category,level,cues:[],createdAt:Date.now()};S.mine.videos.push(v);}
+      const choice=$('#add-collection-choice').value;
+      let col=null;
+      if(choice==='__new__'){
+        const colName=$('#add-collection').value.trim();
+        if(!colName){btn.disabled=false;btn.textContent='Thêm và lấy phụ đề';
+          errBox.innerHTML='<div class="error">Anh nhập tên bộ mới, hoặc chọn bộ có sẵn / không thuộc bộ nào nhé.</div>';return;}
+        col=allCollections().find(c=>c.title.toLowerCase()===colName.toLowerCase())
+          ||S.mine.collections.find(c=>c.title.toLowerCase()===colName.toLowerCase());
+        if(!col){col={id:crypto.randomUUID(),kind:'collection',title:colName,category,createdAt:Date.now()};
+          S.mine.collections.push(col);}
+      }else if(choice!=='__none__'){
+        col=allCollections().find(c=>c.id===choice)||null;
+      }
+      let v=S.mine.videos.find(x=>x.youtubeId===id&&(x.collectionId||null)===(col?col.id:null));
+      if(!v){v={id:crypto.randomUUID(),kind:'video',youtubeId:id,title,collectionId:col?col.id:null,
+        collection:col?col.title:'',category,level,cues:[],createdAt:Date.now()};S.mine.videos.push(v);}
       btn.textContent='Đang lấy phụ đề tiếng Đức…';
       if(!(v.cues&&v.cues.length)){
         try{
@@ -1299,7 +1325,7 @@ function renderAdd(app){
       }
       if(v.title&&/^YouTube\s*·/.test(v.title))v.title=title;
       await syncNow();
-      S.collectionId=col.id;S.category='all';
+      S.collectionId=col?col.id:null;S.category='all';
       toast(v.cues&&v.cues.length?('Đã thêm video · '+v.cues.length+' câu phụ đề'):'Đã thêm video, chưa lấy được phụ đề');
       S.mode='watch';S.videoId=v.id;go('player');
     }catch(err){
