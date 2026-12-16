@@ -252,8 +252,8 @@ body.dark .progress-fill{background:#f3f4f6}
 .diff .bad{color:var(--danger);text-decoration:line-through}
 .diff .miss{color:var(--danger);font-weight:650}
 .cloze-blank{display:inline-block;vertical-align:baseline;margin:0 2px}
-.cloze-blank input{border:0;border-bottom:2.5px solid #c3c8d4;background:transparent;outline:0;text-align:center;
-  font:inherit;font-weight:700;color:var(--ink);padding:0 2px;border-radius:0}
+.cloze-blank input{box-sizing:content-box;border:0;border-bottom:2.5px solid #c3c8d4;background:transparent;outline:0;text-align:center;
+  font:inherit;font-weight:700;color:var(--ink);padding:0 6px;border-radius:0;min-width:2.4ch;max-width:92vw}
 .cloze-blank input:focus{border-bottom-color:var(--blue)}
 .cloze-blank input.right{border-bottom-color:var(--ok);color:var(--ok)}
 .cloze-blank input.wrong{border-bottom-color:var(--danger);color:var(--danger)}
@@ -513,18 +513,34 @@ function addExp(n,label){
   if(label)toast(label+' +'+n+' EXP');
 }
 const unitCache=new WeakMap();
+/* Bỏ gạch đầu dòng/ký hiệu đổi người nói ở đầu phụ đề khi hiển thị (không sửa dữ liệu gốc). */
+function cleanCueText(t){
+  return String(t||'').replace(/\s+/g,' ').trim()
+    .replace(/^(?:>>+|[-–—•·]+)\s*/,'')
+    .replace(/\s+[-–—]\s+/g,' ')
+    .trim();
+}
 function unitsOf(v){
   if(!v||!v.cues||!v.cues.length)return[];
   if(unitCache.has(v.cues))return unitCache.get(v.cues);
   const units=[];let cur=null;
   v.cues.forEach((c,i)=>{
-    if(!cur)cur={first:i,last:i,start:c.start,end:c.end,text:c.text.trim()};
-    else{cur.last=i;cur.end=c.end;cur.text=(cur.text+' '+c.text.trim()).replace(/\s+/g,' ');}
+    const text=cleanCueText(c.text);
+    if(!cur)cur={first:i,last:i,start:c.start,end:c.end,text};
+    else{cur.last=i;cur.end=c.end;cur.text=cleanCueText(cur.text+' '+text);}
     const next=v.cues[i+1];
-    const endsSentence=/[.!?…]["'”’)]?\s*$/.test(c.text.trim());
-    const longGap=next&&(next.start-c.end>1.4);
+    const nextText=next?cleanCueText(next.text):'';
+    /* Gộp đủ câu như APK (dấu kết câu / lặng >1.4s / >190 ký tự / >11s),
+       nhưng "..." hay "…" là ngắt quãng chứ chưa hết câu, và cue sau bắt đầu
+       bằng chữ thường/dấu câu thì vẫn là phần nối tiếp của cùng một câu. */
+    const ellipsis=/(?:\.\.\.|…)["'”’)]?\s*$/.test(text);
+    const endsSentence=!ellipsis&&/[.!?]["'”’)]?\s*$/.test(text);
+    const incomplete=ellipsis||/[,;:]$/.test(text)
+      ||/\b(?:und|oder|aber|denn|weil|dass|wenn|als|ob|die|der|das|den|dem|des|ein|eine|einen|einem|einer|im|am|an|in|auf|mit|von|zu|für|ist|sind|war|hat|haben|wird|werden|kann|muss|nicht|auch|noch|so|wie)$/i.test(text);
+    const continues=!!next&&(/^[a-zäöüß0-9,;:)]/.test(nextText)||incomplete);
+    const longGap=next&&(next.start-c.end>1.4)&&!continues;
     const tooLong=cur.text.length>190||(cur.end-cur.start>11);
-    if(endsSentence||longGap||tooLong||!next){units.push(cur);cur=null;}
+    if((endsSentence&&!continues)||longGap||tooLong||!next){units.push(cur);cur=null;}
   });
   units.forEach((u,idx)=>u.idx=idx);
   unitCache.set(v.cues,units);
@@ -538,7 +554,7 @@ function unitMeaning(v,u){
   if(!u)return null;
   const p=S.mine.progress[v.id];
   const val=(p&&p.translations&&p.translations[u.first])||(v.translations&&v.translations[u.first]);
-  return val&&val.text===u.text?val:null;
+  return val&&(val.text===u.text||cleanCueText(val.text)===u.text)?val:null;
 }
 let toastTimer=null;
 function toast(msg){document.querySelectorAll('.toast').forEach(t=>t.remove());
@@ -896,7 +912,7 @@ function renderWords(app){
     +(shownCues.length&&S.wordDeck!=='current'
       ?'<div class="section-title">Câu đã ghim</div>'
        +shownCues.map(c=>
-        '<div class="saved-cue"><div class="de" lang="de">'+esc(c.de)+'</div>'
+        '<div class="saved-cue"><div class="de" lang="de">'+esc(cleanCueText(c.de))+'</div>'
         +(c.vi?'<div class="vi">'+esc(c.vi)+'</div>':'')
         +'<div class="btn-row"><button class="btn soft" onclick="playSaved(\''+esc(c.videoId||'')+'\','+(c.start||0)+')">Nghe lại câu này</button>'
         +'<button class="btn soft" style="flex:0 0 54px" title="Nghe phát âm" aria-label="Nghe phát âm" onclick="speakItem(\'cue\',\''+encodeURIComponent(c.key)+'\')">'+ICONS.speaker+'</button>'
@@ -1889,8 +1905,8 @@ function renderClozeStage(host,v,u){
     if(!m)return esc(part);
     blankNo++;totalChars+=m[2].length;
     return esc(m[1])+'<span class="cloze-blank"><input data-answer="'+esc(m[2])+'" data-no="'+blankNo
-      +'" lang="de" autocomplete="off" autocapitalize="none" style="width:'+Math.max(2.2,m[2].length*0.92)+'ch" '
-      +'oninput="clozeCount()" onkeydown="clozeKey(event)"></span>'+esc(m[3]);
+      +'" lang="de" autocomplete="off" autocapitalize="none" style="width:'+Math.max(2.6,m[2].length*1.18+0.6)+'ch" '
+      +'oninput="clozeInput(this)" onkeydown="clozeKey(event)"></span>'+esc(m[3]);
   }).join('');
   host.innerHTML=practiceHeader(v,u,3)
     +'<div class="practice-stage">'
@@ -1912,8 +1928,21 @@ function renderClozeStage(host,v,u){
     +'<div class="practice-hints"><kbd>Tab</kbd> ô tiếp · <kbd>Enter</kbd> kiểm tra · '
     +'<kbd>Ctrl</kbd>+<kbd>Space</kbd> nghe lại · <kbd>Ctrl</kbd>+<kbd>→</kbd> câu sau</div>'
     +'</div>';
-  setTimeout(()=>{const i=document.querySelector('.cloze-blank input');if(i)i.focus();},60);
+  setTimeout(()=>{sizeClozeInputs();const i=document.querySelector('.cloze-blank input');if(i)i.focus();},60);
 }
+/* Ô Đục lỗ tự giãn theo chữ thật đang gõ (đo bằng canvas đúng font),
+   không bao giờ cắt cụt ký tự, kể cả ä ö ü ß và từ dài. */
+const clozeMeasure=document.createElement('canvas').getContext('2d');
+function sizeClozeInput(i){
+  if(!i)return;
+  const cs=getComputedStyle(i);
+  clozeMeasure.font=cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;
+  const need=Math.max(clozeMeasure.measureText(i.dataset.answer||'').width,
+    clozeMeasure.measureText(i.value||'').width);
+  i.style.width=Math.ceil(need+14)+'px';
+}
+function sizeClozeInputs(){document.querySelectorAll('.cloze-blank input').forEach(sizeClozeInput);}
+window.clozeInput=i=>{sizeClozeInput(i);clozeCount();};
 window.clozeCount=()=>{
   let n=0;
   document.querySelectorAll('.cloze-blank input').forEach(i=>n+=i.value.length);
@@ -1929,7 +1958,7 @@ window.clozeHint=()=>{
   if(!target)return;
   const answer=target.dataset.answer||'';
   target.value=answer.slice(0,Math.min(answer.length,(target.value.length||0)+1));
-  target.focus();clozeCount();
+  sizeClozeInput(target);target.focus();clozeCount();
   toast('Gợi ý: từ này bắt đầu bằng "'+answer.slice(0,2)+'…"');
 };
 window.checkCloze=()=>{
@@ -1963,7 +1992,7 @@ window.showClozeAnswer=()=>{
   document.querySelectorAll('.cloze-blank input').forEach(i=>{
     i.value=i.dataset.answer||'';i.classList.add('right');i.classList.remove('wrong');
   });
-  clozeCount();practice.checked=true;
+  sizeClozeInputs();clozeCount();practice.checked=true;
 };
 /* ----- Shadowing ----- */
 function renderShadowingStage(host,v,u){
