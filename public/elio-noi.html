@@ -147,7 +147,16 @@ body.dark .talk-request textarea:focus{border-color:#f3f4f6}
   justify-content:center;text-align:center;padding:30px 22px 26px}
 .talk-status{margin-top:14px;font-size:17px;font-weight:800;min-height:26px}
 .talk-status-sub{color:var(--muted);font-size:14px;line-height:1.55;max-width:560px;min-height:44px;margin-top:4px}
-.talk-heard{max-width:640px;color:var(--muted);font-size:14.5px;line-height:1.55;min-height:23px;font-style:italic}
+.talk-heard-wrap{width:min(640px,100%);margin-top:6px}
+.talk-heard{background:var(--soft);border-radius:14px;padding:10px 16px;color:var(--muted);
+  font-size:14.5px;line-height:1.55;overflow-wrap:anywhere}
+.talk-heard b{color:var(--ink);font-style:normal}
+.talk-heard-text{font-style:italic}
+.talk-heard-actions{display:flex;justify-content:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.talk-heard-actions button{background:var(--card);border:1px solid var(--line);border-radius:999px;
+  padding:7px 14px;font-size:13px;font-weight:700;color:var(--muted)}
+.talk-heard-actions button:hover{background:var(--soft);color:var(--ink)}
+.talk-hint{max-width:640px;color:var(--muted);font-size:14.5px;line-height:1.55;font-style:italic;margin-top:8px}
 .talk-controls{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:22px;flex-wrap:wrap}
 .talk-mic{width:84px;height:84px;border-radius:50%;background:#000;color:#fff;display:grid;place-items:center;
   box-shadow:0 16px 36px rgba(17,24,39,.28);transition:transform .15s,background .2s}
@@ -463,6 +472,7 @@ const TALK_TOPICS=['Phỏng vấn buồng phòng','Giới thiệu bản thân','
 let talkRequestDraft='';
 let talk={phase:'idle',turns:[],startedAt:0,hintLevel:0,showLog:false,summary:'',summaryWords:[],request:'',
   savedWords:false,recognition:null,silenceTimer:null,finalText:'',interim:'',lastAi:'',busy:false,
+  lastHeard:'',showHeard:true,hintText:'',
   error:'',fallback:false,expGiven:false,sessionId:0};
 const talkSupported=()=>!!(window.SpeechRecognition||window.webkitSpeechRecognition);
 function talkHistory(){const p=prefs();if(!Array.isArray(p.talkHistory))p.talkHistory=[];return p.talkHistory;}
@@ -548,7 +558,7 @@ function renderTalk(app){
       :'Talk to talk · nói chuyện thường ngày')+'</div>'
     +'<div class="talk-status" id="talk-status">'+esc(status)+'</div>'
     +'<div class="talk-status-sub" id="talk-sub">'+esc(sub)+'</div>'
-    +'<div class="talk-heard" id="talk-heard"></div>'
+    +talkHeardHtml()
     +'<div class="talk-controls">'
     +'<div class="talk-round"><button class="icon-btn" onclick="talkReplay()" aria-label="Nghe lại">'+ICONS.replay+'</button>Nghe lại</div>'
     +'<div class="talk-round"><button class="icon-btn" onclick="talkHint()" aria-label="Gợi ý">'+ICONS.bulb+'</button>Gợi ý</div>'
@@ -566,6 +576,59 @@ function renderTalk(app){
     +(talk.showLog?'<div class="talk-log" id="talk-log">'+talkLogHtml()+'</div>':'')
     +'</div></div>');
 }
+
+function talkHeardHtml(){
+  const cur=(talk.finalText+' '+talk.interim).trim();
+  const text=cur||talk.lastHeard||'';
+  const label=cur?'Máy nghe:':(talk.phase==='listening'&&text?'Máy nghe lượt trước:':'Máy nghe:');
+  const canRedo=!!cur||!!talk.lastHeard;
+  return '<div class="talk-heard-wrap">'
+    +(talk.showHeard?'<div class="talk-heard" id="talk-heard"'+(text?'':' style="display:none"')+'>'
+      +'<b id="talk-heard-label">'+label+'</b> <span class="talk-heard-text" id="talk-heard-text">'+esc(text)+'</span></div>':'')
+    +(talk.hintText?'<div class="talk-hint">'+esc(talk.hintText)+'</div>':'')
+    +'<div class="talk-heard-actions">'
+    +'<button onclick="talkToggleHeard()">'+(talk.showHeard?'Ẩn chữ máy nghe':'Hiện chữ máy nghe')+'</button>'
+    +'<button id="talk-redo" onclick="talkRedo()"'+(canRedo?'':' style="display:none"')+'>'
+    +(cur?'Nói lại':'Nói lại lượt vừa rồi')+'</button>'
+    +'</div></div>';
+}
+function talkUpdateHeardDom(){
+  const cur=(talk.finalText+' '+talk.interim).trim();
+  const box=$('#talk-heard'),txt=$('#talk-heard-text'),lbl=$('#talk-heard-label'),redo=$('#talk-redo');
+  if(box&&txt){txt.textContent=cur||talk.lastHeard||'';
+    box.style.display=(cur||talk.lastHeard)?'':'none';
+    if(lbl)lbl.textContent=cur?'Máy nghe:':'Máy nghe lượt trước:';}
+  if(redo){redo.style.display=(cur||talk.lastHeard)?'':'none';
+    redo.textContent=cur?'Nói lại':'Nói lại lượt vừa rồi';}
+}
+window.talkToggleHeard=()=>{
+  talk.showHeard=!talk.showHeard;
+  prefs().talkShowHeard=talk.showHeard;scheduleSync();
+  if(S.screen==='home')render();
+};
+window.talkRedo=()=>{
+  const cur=(talk.finalText+' '+talk.interim).trim();
+  if(talk.phase==='listening'&&cur){
+    /* chưa gửi: xoá chữ nghe được, nghe lại từ đầu lượt này */
+    stopTalkRecognition();talk.finalText='';talk.interim='';
+    talkListen(talk.sessionId);return;
+  }
+  if(!talk.lastHeard)return;
+  /* đã gửi: bỏ lượt cuối của anh và câu đáp sau đó, nói lại thay thế */
+  const idx=talk.turns.map(t=>t.who).lastIndexOf('user');
+  if(idx<0)return;
+  stopTalkRecognition();stopTalkSpeech();
+  talk.turns=talk.turns.slice(0,idx);
+  const d=activityDay();
+  d.speaking=Math.max(0,(d.speaking||0)-1);
+  d.sentences=Math.max(0,(d.sentences||0)-1);
+  scheduleSync();
+  talk.lastHeard='';talk.finalText='';talk.interim='';talk.hintText='';talk.hintLevel=0;
+  const prevAi=[...talk.turns].reverse().find(t=>t.who==='ai');
+  talk.lastAi=prevAi?prevAi.text:'';
+  talk.sessionId++;
+  talkListen(talk.sessionId);
+};
 function talkLogHtml(){
   if(!talk.turns.length)return '<span class="note">Chưa có lượt nói nào.</span>';
   return talk.turns.map(t=>'<b>'+(t.who==='ai'?'Winner':'Anh')+'</b>'+esc(t.text)).join('');
@@ -707,6 +770,7 @@ window.startTalk=()=>{
   saveTalkRequest(req);
   talk={...talk,phase:'thinking',turns:[],startedAt:Date.now(),hintLevel:0,showLog:false,request:req,
     summary:'',summaryWords:[],savedWords:false,finalText:'',interim:'',lastAi:'',error:'',
+    lastHeard:'',hintText:'',showHeard:prefs().talkShowHeard!==false,
     fallback:!talkSupported(),expGiven:false,sessionId:talk.sessionId+1};
   render();
   talkAiReply('',talk.sessionId);
@@ -745,8 +809,7 @@ function talkListen(session){
       else interim+=r[0].transcript;
     }
     talk.interim=interim.trim();
-    const heard=$('#talk-heard');
-    if(heard)heard.textContent=(talk.finalText+' '+talk.interim).trim();
+    talkUpdateHeardDom();
     if(talk.finalText||talk.interim)armSilence();
   };
   rec.onerror=e=>{
@@ -772,10 +835,11 @@ function talkSubmitHeard(session){
   const text=(talk.finalText+' '+talk.interim).trim();
   stopTalkRecognition();
   if(!text){talkListen(session);return;}
-  talkSendUser(text,session);
+  talkSendUser(text,session,true);
 }
-function talkSendUser(text,session){
+function talkSendUser(text,session,heard){
   text=String(text||'').trim();if(!text)return;
+  talk.lastHeard=heard?text:'';talk.finalText='';talk.interim='';talk.hintText='';
   talk.turns.push({who:'user',text,at:Date.now()});
   recordActivity('speaking',0);
   talkAiReply(text,session);
@@ -826,16 +890,14 @@ window.talkHint=async()=>{
   hint=String(hint||'').replace(/[*#>`]/g,'').trim()
     ||'Kein Problem. Sag einfach: Heute geht es mir gut.';
   talkSetPhase('speaking');
+  talk.hintText=hint;if(S.screen==='home')render();
   talkStatus('Gợi ý nấc '+talk.hintLevel+'/3','Anh nghe gợi ý rồi nói theo ý của anh nhé.');
-  const heard=$('#talk-heard');if(heard)heard.textContent=hint;
   await talkSpeak(hint,session);
   if(session===talk.sessionId)talkListen(session);
 };
 window.talkToggleLog=()=>{
   talk.showLog=!talk.showLog;
   if(S.screen==='home')render();
-  const heard=$('#talk-heard');
-  if(heard&&(talk.finalText||talk.interim))heard.textContent=(talk.finalText+' '+talk.interim).trim();
 };
 window.endTalk=async()=>{
   const session=talk.sessionId;
