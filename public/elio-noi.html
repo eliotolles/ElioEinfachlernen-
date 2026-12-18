@@ -731,6 +731,15 @@ async function talkSpeak(text,session){
   });
   return alive();
 }
+function detectTalkQuestion(text){
+  const t=String(text||'').trim().toLowerCase();
+  if(!t)return{asked:false,meaning:false};
+  const meaning=/(was bedeutet|was heißt|was heisst|wie sagt man|wie heißt|wie heisst|bedeutet|heißt auf|heisst auf|auf deutsch|auf vietnamesisch|unterschied zwischen|erklär|erklaer|nghĩa là gì|có nghĩa|nghĩa của|dịch|nói sao|nói thế nào|nói như thế nào|từ .{0,30}là gì|chữ .{0,30}là gì)/i.test(t);
+  const asked=meaning||t.includes('?')
+    ||/(^|[,.]\s*)(wer|was|wann|wo|wohin|woher|warum|weshalb|wieso|wie|welch\w*|kannst du|könntest du|kann man|hast du|haben sie|bist du|sind sie|gibt es|darf ich|muss ich|soll ich|weißt du|weisst du)\b/i.test(t)
+    ||/(tại sao|vì sao|thế nào|như thế nào|làm sao|ở đâu|khi nào|là ai|cái gì|gì vậy|bao nhiêu|có phải|được không|phải không|giải thích|cho anh hỏi|em ơi.{0,20}(gì|sao|nào))/.test(t);
+  return{asked,meaning};
+}
 function talkPrompt(userText){
   const from=Math.max(0,talk.topicStartIdx||0);
   const sessionTurns=talk.turns.slice(from);
@@ -743,68 +752,81 @@ function talkPrompt(userText){
   const anchor=req
     ?'=== NEO CHỦ ĐỀ BẮT BUỘC ===\n'
       +'Nội dung duy nhất của buổi này: "'+req+'" (Elio có thể viết tiếng Việt hoặc tiếng Đức).\n'
-      +'Mọi câu Winner nói và mọi câu hỏi Winner đặt ra PHẢI trực tiếp thuộc nội dung trên. '
+      +'Mọi câu Winner nói và mọi câu hỏi Winner đặt ra phải trực tiếp thuộc nội dung trên, NGOẠI TRỪ phần trả lời thẳng câu hỏi Elio vừa hỏi: câu hỏi của Elio luôn được trả lời trước, kể cả khi nó nằm ngoài nội dung, rồi mới nhẹ nhàng quay lại nội dung. '
       +'Không tự đổi sang chuyện thường ngày, thời tiết, ăn uống, cuối tuần, gia đình, sở thích hay bất kỳ chủ đề nào khác, '
       +'trừ khi chính nội dung trên bao gồm chủ đề đó hoặc Elio nói rõ muốn đổi chủ đề. '
       +'Không kể chuyện cá nhân của Winner ngoài nội dung.\n'
-      +'Nếu Elio trả lời ngắn, bí, nói không rõ hoặc lạc đề: đừng đi theo phần lạc đề; đáp ngắn gọn rồi kéo nhẹ về nội dung bằng một câu hỏi dễ hơn, vẫn đúng nội dung. '
+      +'Nếu Elio nói một câu trần thuật lạc đề: đừng đi theo phần lạc đề, kéo nhẹ về nội dung. Nhưng nếu Elio HỎI, dù hỏi ngoài nội dung, phải trả lời câu hỏi đó trước rồi mới quay lại nội dung; cấm dùng neo chủ đề làm lý do bỏ qua câu hỏi của Elio. '
       +'Nếu nội dung là tình huống (phỏng vấn, mua sắm, gọi món, ở khách sạn…), Winner giữ nguyên vai phù hợp suốt buổi (người phỏng vấn, nhân viên…) và hỏi như tình huống thật. '
       +'Mỗi lượt dùng tối đa 1 từ/cụm mới thuộc nội dung và chỉ khi nó giúp câu hỏi tự nhiên hơn.\n'
       +(talk.research?'Kiến thức nghiên cứu (chỉ là kho ý để chọn tối đa MỘT chi tiết mỗi lượt rồi biến thành câu hỏi; tuyệt đối không tóm tắt/liệt kê kiến thức này cho Elio, không bịa số liệu/tên riêng):\n'+String(talk.research).slice(0,2200)+'\n':'')
       +'Tiến trình buổi: Elio đã nói '+userTurns+' lượt trong nội dung này; giai đoạn hiện tại: '+stage+'.\n'
-      +'Trước khi trả lời, tự kiểm tra thầm: câu sắp nói có trực tiếp thuộc "'+req+'" không? Nếu không, bỏ và viết lại câu khác đúng nội dung.\n'
+      +'Trước khi trả lời, tự kiểm tra thầm theo thứ tự: (a) Elio có đang hỏi không? Có thì câu đầu tiên phải là câu trả lời thẳng cho câu hỏi đó. (b) Phần còn lại có thuộc \"'+req+'\" không? Nếu không, viết lại phần còn lại cho đúng nội dung.\n'
       +'=== HẾT NEO CHỦ ĐỀ ===\n'
     :'Đây là talk to talk tự do, không kịch bản cứng. Chủ đề thường ngày: hôm nay thế nào, ăn uống, công việc, cuối tuần, sở thích, gia đình, học tiếng Đức, thời tiết, quê nhà. '
       +'Elio lái sang chủ đề khác thì theo anh ấy; câu chuyện cạn thì đổi chủ đề mềm.\n';
   const cleanUser=String(userText||'').trim();
   const wordCount=cleanUser?cleanUser.split(/\s+/).filter(Boolean).length:0;
-  const userAsked=/\?\s*$/.test(cleanUser)||/^(wer|was|wann|wo|wohin|woher|warum|wie|welch\w*|kannst|kann|hast|haben|bist|sind|gibt|darf|muss|soll)\b/i.test(cleanUser);
+  const q=detectTalkQuestion(cleanUser);
+  const userAsked=q.asked;
   const turnGuide=!cleanUser
     ?'Lượt mở đầu: chào thật ngắn rồi hỏi đúng MỘT câu mở dễ trả lời. Tổng cộng tối đa 2 câu ngắn.'
-    :userAsked
-      ?'Elio vừa hỏi lại: trả lời trực tiếp thật ngắn trong 1 câu, rồi hỏi tiếp đúng MỘT câu mở liên quan để Elio nói tiếp.'
-      :wordCount<=5
-        ?'Elio vừa trả lời rất ngắn: phản ứng cụ thể với ý đó, rồi gợi mở bằng MỘT câu hỏi phụ nhỏ hoặc cho 2 lựa chọn đơn giản trong cùng một câu hỏi, không đổi chủ đề.'
-        :'Phản ứng cụ thể với một chi tiết Elio vừa nói, rồi hỏi đúng MỘT câu mở đào sâu chi tiết đó.';
+    :q.meaning
+      ?'Elio vừa HỎI NGHĨA TỪ / CÁCH NÓI. Bắt buộc trả lời thẳng trước: đọc rõ từ/cụm tiếng Đức, giải thích nghĩa ngắn bằng tiếng Việt, cho một ví dụ tiếng Đức thật ngắn. '
+        +'Được dùng tiếng Việt trong phần giải thích này. Sau đó hỏi tiếp đúng MỘT câu ngắn để Elio dùng lại từ đó'+(req?' trong nội dung đang học':'')+'. Tối đa 4 câu ngắn.'
+      :userAsked
+        ?'Elio vừa HỎI một câu hỏi. Bắt buộc trả lời thẳng đúng câu hỏi đó trước trong 1-2 câu ngắn, đúng nội dung anh hỏi, không né, không hỏi ngược thay câu trả lời, không kéo về chủ đề mà bỏ qua câu hỏi. '
+          +'Trả lời xong mới hỏi tiếp đúng MỘT câu liên quan'+(req?' để quay lại nội dung đang học':'')+'. Nếu không chắc đáp án, nói thật ngắn là chưa chắc rồi đưa đáp án gần nhất, không im lặng bỏ qua.'
+        :wordCount<=5
+          ?'Elio vừa trả lời rất ngắn: phản ứng cụ thể với ý đó, rồi gợi mở bằng MỘT câu hỏi phụ nhỏ hoặc cho 2 lựa chọn đơn giản trong cùng một câu hỏi, không đổi chủ đề.'
+          :'Phản ứng cụ thể với một chi tiết Elio vừa nói, rồi hỏi đúng MỘT câu mở đào sâu chi tiết đó.';
   return 'Bạn là Winner, bạn nói chuyện tiếng Đức với Elio, người Việt học tiếng Đức trình độ B1 chưa vững, ngại nói và hay khựng. '
     +'Đây là hội thoại hai chiều, không phải bài giảng. Giọng thân thiện, kiên nhẫn, dễ nghe.\n'
     +anchor
     +'=== TƯƠNG TÁC BẮT BUỘC MỖI LƯỢT ===\n'
     +'Cấu trúc đúng: (1) phản ứng cụ thể với điều Elio vừa nói trong tối đa 1-2 câu ngắn; '
-    +'(2) kết thúc bằng đúng MỘT câu hỏi mở để Elio nói tiếp. Tổng cộng tối đa 3 câu ngắn, khoảng 35 từ. '
+    +'(2) kết thúc bằng đúng MỘT câu hỏi mở để Elio nói tiếp. Tổng cộng tối đa 3 câu ngắn, khoảng 35 từ (riêng lượt trả lời câu hỏi của Elio được tối đa 4 câu ngắn). '
     +'Chỉ có đúng một dấu chấm hỏi trong toàn bộ câu trả lời.\n'
     +turnGuide+'\n'
     +'Cấm giảng bài, cấm liệt kê kiến thức nghiên cứu, cấm kể nhiều ý một mạch, cấm tự trả lời thay Elio, cấm hỏi dồn nhiều câu. '
     +'Kiến thức nghiên cứu chỉ dùng thầm để chọn một chi tiết và hỏi sâu dần qua nhiều lượt. '
-    +'Không sửa lỗi cắt mạch, không giảng ngữ pháp, không dịch, không JSON, không markdown, không ghi chú tiếng Việt. '
+    +'Không sửa lỗi cắt mạch, không giảng ngữ pháp dài, không JSON, không markdown. Nói tiếng Đức là chính; chỉ khi Elio hỏi nghĩa từ/cách nói mới giải thích ngắn bằng tiếng Việt kèm ví dụ Đức. '
     +'Elio bí, chèn tiếng Việt hoặc nói không rõ thì nhắc nhẹ bằng tiếng Đức thật đơn giản và hỏi lại dễ hơn'
     +(req?', vẫn trong nội dung bắt buộc':'')+'.\n'
     +'=== HẾT TƯƠNG TÁC ===\n'
     +(hist?'Hội thoại trong nội dung hiện tại tới giờ:\n'+hist+'\n':'')
     +(talk.topicJustChanged&&req?'Elio vừa đổi nội dung học sang: "'+req+'". Hãy xác nhận thật ngắn bằng tiếng Đức rồi hỏi ngay câu đầu tiên quanh nội dung mới, không nhắc lại chủ đề cũ.\n':'')
     +(userText?'Elio vừa nói: "'+userText+'"\n'
-      +(req?'Nhắc lại neo chủ đề: nội dung duy nhất là "'+req+'". Câu đáp và câu hỏi tiếp theo của Winner phải trực tiếp thuộc nội dung này, không lạc sang chuyện khác.\n':'')
+      +(userAsked?'ƯU TIÊN CAO NHẤT: Elio vừa hỏi. Câu đầu tiên của Winner PHẢI là câu trả lời thẳng cho đúng câu hỏi đó'
+        +(q.meaning?' (đọc rõ từ tiếng Đức, nghĩa tiếng Việt ngắn, một ví dụ Đức ngắn)':'')
+        +'. Cấm mở đầu bằng câu hỏi ngược, cấm né sang chuyện khác, cấm bỏ qua câu hỏi. Trả lời xong mới hỏi tiếp một câu'
+        +(req?' quay lại nội dung "'+req+'"':'')+'.\n'
+        :(req?'Nhắc lại neo chủ đề: nội dung duy nhất là "'+req+'". Câu đáp và câu hỏi tiếp theo của Winner phải trực tiếp thuộc nội dung này, không lạc sang chuyện khác.\n':''))
       +'Winner đáp và hỏi tiếp:'
       :(req?'Hãy chào thật ngắn, vào thẳng nội dung "'+req+'" và hỏi đúng một câu đầu tiên thật dễ trả lời quanh đúng nội dung đó.'
         :'Hãy chào thật ngắn và hỏi đúng một câu thường ngày dễ trả lời.'));
 }
-function trimTalkReply(text){
+function trimTalkReply(text,opts){
+  const asked=!!(opts&&opts.asked);
   let clean=String(text||'').replace(/```[a-z]*|```/gi,'').replace(/[*#>`]/g,'')
     .replace(/^\s*(?:[-•*]|\d+[.)])\s+/gm,'').replace(/\s+/g,' ').trim();
   const parts=clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g)||[];
   const sentences=parts.map(x=>x.trim()).filter(Boolean);
-  const firstQuestion=sentences.findIndex(x=>x.includes('?'));
+  let pool=sentences;
+  if(asked&&pool.length>1&&pool[0].includes('?'))pool=pool.slice(1); /* bỏ câu hỏi ngược mở đầu, giữ phần trả lời */
+  const maxKeep=asked?4:3;
+  const firstQuestion=pool.findIndex(x=>x.includes('?'));
   let kept;
-  if(firstQuestion>=0&&firstQuestion<3)kept=sentences.slice(0,firstQuestion+1);
-  else if(firstQuestion>=3)kept=[sentences[0],sentences[1],sentences[firstQuestion]];
-  else kept=sentences.slice(0,2);
+  if(firstQuestion>=0&&firstQuestion<maxKeep)kept=pool.slice(0,firstQuestion+1);
+  else if(firstQuestion>=maxKeep)kept=[...pool.slice(0,maxKeep-1),pool[firstQuestion]];
+  else kept=pool.slice(0,asked?3:2);
   clean=kept.join(' ').trim();
   const words=clean.split(/\s+/).filter(Boolean);
-  if(words.length>48){
+  if(words.length>(asked?72:48)){
     const qIndex=kept.findIndex(x=>x.includes('?'));
-    clean=(qIndex>0?kept.slice(0,Math.min(2,qIndex+1)):kept.slice(0,2)).join(' ').trim();
+    clean=(qIndex>0?kept.slice(0,qIndex+1):kept.slice(0,asked?3:2)).join(' ').trim();
   }
-  if(clean&&!clean.includes('?'))clean+=' Und wie ist es bei dir?';
+  if(clean&&!clean.includes('?')&&!asked)clean+=' Und wie ist es bei dir?';
   return clean;
 }
 async function talkAiReply(userText,session){
@@ -820,7 +842,7 @@ async function talkAiReply(userText,session){
   if(session!==talk.sessionId)return;
   const obj=parseJSON(text);
   if(obj&&typeof obj==='object')text=obj.answer||obj.text||obj.reply||'';
-  text=trimTalkReply(text);
+  text=trimTalkReply(text,{asked:detectTalkQuestion(userText).asked});
   if(!text){talkSetPhase('error','Winner chưa trả lời được lúc này. Anh bấm Thử lại giúp em nhé.');return;}
   talk.lastAi=text;talk.hintLevel=0;talk.topicJustChanged=false;
   talk.turns.push({who:'ai',text,at:Date.now()});
