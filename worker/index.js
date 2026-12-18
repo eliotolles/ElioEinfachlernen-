@@ -451,6 +451,89 @@ async function googleAuth(request,env){
  }catch(e){return redirect((senderFlow?'/settings.html?gmail_error=':'/login.html?google_error=')+encodeURIComponent(e.status?e.message:'Đăng nhập Google tạm thời chưa hoạt động. Hãy thử lại.'),[oauthCookie('',0)]);}
 }
 
+
+/* ---------- nghiên cứu chủ đề cho Elio Nói: tìm web thật, cache 7 ngày ---------- */
+const decodeHtml=t=>String(t||'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>')
+ .replace(/&quot;/g,'"').replace(/&#0?39;|&apos;/g,"'").replace(/&#(\d+);/g,(m,n)=>String.fromCharCode(+n));
+const stripTags=t=>decodeHtml(String(t||'').replace(/<[^>]+>/g,' ')).replace(/\s+/g,' ').trim();
+async function ddgSearch(query){
+ const url='https://html.duckduckgo.com/html/?q='+encodeURIComponent(query);
+ const r=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0 (compatible; ElioEinfach/1.0)','Accept-Language':'vi,de;q=0.8,en;q=0.6'},signal:AbortSignal.timeout(7000)});
+ if(!r.ok)return [];
+ const html=(await r.text()).slice(0,900000);
+ const out=[];const re=/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,1200}?class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+ let m;while((m=re.exec(html))&&out.length<5){
+  let href=decodeHtml(m[1]);
+  const ud=href.match(/[?&]uddg=([^&]+)/);if(ud)try{href=decodeURIComponent(ud[1]);}catch{}
+  if(href.startsWith('//'))href='https:'+href;
+  if(!/^https:\/\//.test(href))continue;
+  const title=stripTags(m[2]).slice(0,160),snippet=stripTags(m[3]).slice(0,420);
+  if(title&&snippet)out.push({title,url:href.slice(0,500),snippet});
+ }
+ return out;
+}
+
+async function braveSearch(query){
+ const r=await fetch('https://search.brave.com/search?q='+encodeURIComponent(query)+'&source=web',
+  {headers:{'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36','Accept-Language':'vi,de;q=0.8,en;q=0.6'},signal:AbortSignal.timeout(8000)});
+ if(!r.ok)return [];
+ const html=(await r.text()).slice(0,1200000),out=[];
+ const re=/<cite class="snippet-url[^"]*">([\s\S]*?)<\/cite>[\s\S]{0,600}?<div class="title search-snippet-title[^"]*" title="([^"]*)">[\s\S]*?<div class="generic-snippet[^"]*"><div class="content[^"]*">([\s\S]*?)<\/div>/g;
+ let m;while((m=re.exec(html))&&out.length<5){
+  const cite=stripTags(m[1]).replace(/\s+/g,' ');
+  const host=(cite.match(/([\w-]+(?:\.[\w-]+)+)/)||[])[1];
+  if(!host)continue;
+  const path=cite.split('›').slice(1).map(x=>x.trim().replace(/\s+/g,'-')).filter(Boolean).join('/');
+  const title=decodeHtml(m[2]).slice(0,160),snippet=stripTags(m[3]).slice(0,420);
+  if(title&&snippet)out.push({title,url:('https://'+host+(path?'/'+path:'')).slice(0,500),snippet});
+ }
+ return out;
+}
+async function bingSearch(query){
+ const r=await fetch('https://www.bing.com/search?q='+encodeURIComponent(query),
+  {headers:{'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36','Accept-Language':'vi,de;q=0.8,en;q=0.6'},signal:AbortSignal.timeout(8000)});
+ if(!r.ok)return [];
+ const html=(await r.text()).slice(0,900000),out=[];
+ const re=/<li class="b_algo"[\s\S]*?<h2[^>]*><a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/g;
+ let m;while((m=re.exec(html))&&out.length<5){
+  let href=decodeHtml(m[1]);
+  const u=href.match(/[?&]u=a1([A-Za-z0-9_-]+)/);
+  if(u){try{href=atob(u[1].replace(/-/g,'+').replace(/_/g,'/'));}catch{}}
+  if(!/^https:\/\//.test(href)||href.includes('bing.com/ck/'))continue;
+  const title=stripTags(m[2]).slice(0,160),snippet=stripTags(m[3]).slice(0,420);
+  if(title&&snippet)out.push({title,url:href.slice(0,500),snippet});
+ }
+ return out;
+}
+async function wikiSearch(lang,query){
+ const url='https://'+lang+'.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch='+encodeURIComponent(query);
+ const r=await fetch(url,{headers:{'User-Agent':'ElioEinfach/1.0 (learning app)'},signal:AbortSignal.timeout(6000)});
+ if(!r.ok)return [];
+ const d=await r.json().catch(()=>null);
+ return (d?.query?.search||[]).map(x=>({title:String(x.title||'').slice(0,160),
+  url:'https://'+lang+'.wikipedia.org/wiki/'+encodeURIComponent(String(x.title||'').replace(/ /g,'_')),
+  snippet:stripTags(x.snippet).slice(0,420)})).filter(x=>x.title&&x.snippet);
+}
+async function speakingResearch(env,topic){
+ const clean=String(topic||'').trim().slice(0,500);
+ if(clean.length<2)throw error(400,'Nội dung học quá ngắn.');
+ const key='speaking-research:'+await digest(clean.toLowerCase().replace(/\s+/g,' '));
+ const cached=(await sql(env,'SELECT value FROM app_config WHERE name=?',[key])).rows[0];
+ if(cached){try{const v=JSON.parse(cached.value);
+   if(v&&Date.now()-v.at<7*DAY&&Array.isArray(v.sources)&&v.sources.length)
+     return {topic:clean,sources:v.sources,cached:true};}catch{}}
+ const settled=await Promise.allSettled([
+  braveSearch(clean),braveSearch(clean+' tiếng Đức từ vựng câu hỏi'),bingSearch(clean),ddgSearch(clean),
+  wikiSearch('de',clean),wikiSearch('vi',clean)]);
+ const seen=new Set(),sources=[];
+ for(const r of settled){if(r.status!=='fulfilled')continue;
+  for(const src of r.value){const k=src.url.replace(/\/$/,'').toLowerCase();
+   if(seen.has(k))continue;seen.add(k);sources.push(src);if(sources.length>=8)break;}
+  if(sources.length>=8)break;}
+ if(sources.length)await sql(env,"INSERT INTO app_config(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+  [key,JSON.stringify({at:Date.now(),sources})]);
+ return {topic:clean,sources,cached:false};
+}
 async function api(request,env){const url=new URL(request.url),path=url.pathname;if(request.method!=='GET'&&request.headers.get('Origin')!==url.origin)throw error(403,'Origin không hợp lệ.');if(path==='/api/auth/google/config'&&request.method==='GET')return json({enabled:googleConfigured(env)});await initialize(env);
 if(path.startsWith('/api/auth/google/'))return googleAuth(request,env);
 if(path==='/api/auth/register'||path==='/api/auth/login'){if(request.method!=='POST')throw error(405,'Method not allowed');const data=await body(request,2000),email=emailOf(data.email);checkPassword(data.password);await limit(env,'auth:'+await digest((request.headers.get('CF-Connecting-IP')||'unknown')+':'+email),10,15*60000);let u=(await sql(env,'SELECT * FROM app_users WHERE email=?',[email])).rows[0];if(path.endsWith('/register')){if(adminEmails(env).includes(email))throw error(400,'Tài khoản Super Admin đã được tạo sẵn. Hãy đăng nhập bằng mật khẩu đã được chủ website thiết lập.',{code:'ACCOUNT_EXISTS'});if(u)throw error(400,'Email đã có tài khoản. Hãy đăng nhập bằng mật khẩu đã đăng ký.',{code:'ACCOUNT_EXISTS'});u={id:crypto.randomUUID(),email,password_hash:await passwordHash(data.password),role:'user',blocked:0,password_changed:Date.now(),created_at:Date.now()};await sql(env,'INSERT INTO app_users(id,email,password_hash,role,password_changed,created_at) VALUES(?,?,?,?,?,?)',[u.id,u.email,u.password_hash,u.role,u.password_changed,u.created_at]);}else{if(!u||!await passwordMatches(data.password,u.password_hash))throw error(401,'Email hoặc mật khẩu chưa đúng.');if(u.blocked)throw error(403,'Tài khoản đang bị khóa.');}const result=await issueSession(env,u);if(path.endsWith('/register'))await welcomeEmail(env,u);return result;}
@@ -508,6 +591,7 @@ if(path==='/api/listening/transcribe'&&request.method==='POST'){
  if(!cues.length&&data.status!=='no_speech')throw error(422,'AI chưa xác nhận được lời thoại hoặc khoảng lặng trong đoạn này.');
  return json({cues,start,end,status:cues.length?'ok':'no_speech',source:'ai',warning:'Bản chép AI; cần kiểm tra độ chính xác và thời gian.'});
 }
+if(path==='/api/speaking/research'&&request.method==='POST'){const d=await body(request,2000);await limit(env,'speaking-research:'+u.id,30,60000);return json(await speakingResearch(env,d.topic));}
 if(path==='/api/ai'&&request.method==='POST')return json(await runAI(env,u,await body(request,14000000)));
 if(path.startsWith('/api/admin/')){admin(u);if(path==='/api/admin/speech-key'){if(request.method==='GET'){const row=(await sql(env,"SELECT name FROM app_config WHERE name='speechSecret' UNION ALL SELECT id AS name FROM app_ai WHERE id='legacy-speech-key'")).rows[0];return json({configured:!!row});}if(request.method==='PUT'){const d=await body(request,1500);if(typeof d.key!=='string'||!d.key.trim()||d.key.length>1000)throw error(400,'API key không hợp lệ.');await sql(env,"INSERT INTO app_config(name,value) VALUES('speechSecret',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",[await encrypt(env,d.key.trim())]);return json({ok:true});}if(request.method==='DELETE'){await sql(env,"DELETE FROM app_config WHERE name='speechSecret'");await sql(env,"DELETE FROM app_ai WHERE id='legacy-speech-key'");await sql(env,"DELETE FROM app_ai_jobs WHERE id='legacy-speech-key'");return json({ok:true});}}if(path==='/api/admin/ai'&&request.method==='GET'){await migrateSpeechKey(env);const rows=(await sql(env,'SELECT id,label,provider,model,priority,enabled,vision,cooldown,status,updated_at,(SELECT job FROM app_ai_jobs WHERE app_ai_jobs.id=app_ai.id) AS job FROM app_ai ORDER BY priority ASC')).rows;const capable=await aiCapabilities(rows);return json({items:capable,assignments:aiAssignmentReport(capable),supportAfterSeconds:12});}if(path==='/api/admin/ai'&&request.method==='POST'){const d=await body(request,4000);if(!['gemini','groq','openrouter'].includes(d.provider)||!/^[a-zA-Z0-9._:/-]{1,100}$/.test(d.model||'')||typeof d.key!=='string'||!d.key.trim()||d.key.length>1000)throw error(400,'Cấu hình AI không hợp lệ.');if(d.provider==='openrouter'&&!isFreeRouterModel(d.model))throw error(400,'Chỉ dùng openrouter/free hoặc mã kết thúc bằng :free.');const vision=d.job==='image'?true:d.vision;const job=d.job===undefined?null:validateJob(d.job,d.provider,vision,d.model);const model=job==='speech'?'gemini-2.5-flash-preview-tts':d.model;const id=crypto.randomUUID();if(job)await sql(env,'INSERT INTO app_ai_jobs(id,job) VALUES(?,?)',[id,job]);await sql(env,'INSERT INTO app_ai(id,label,provider,model,secret,priority,enabled,vision,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',[id,String(d.label||d.provider).slice(0,80),d.provider,model,await encrypt(env,d.key.trim()),Math.max(0,Math.min(999,Number(d.priority)||0)),1,vision&&d.provider!=='groq'?1:0,Date.now()]);return json({id});}if(path==='/api/admin/ai/models'&&request.method==='POST'){const d=await body(request,500);return json(await listAIModels(env,String(d.id)));}if(path==='/api/admin/ai'&&request.method==='PATCH'){const d=await body(request,1000);if(d.label!==undefined){if(typeof d.id!=='string'||typeof d.label!=='string'||!d.label.trim()||d.label.trim().length>80||(d.priority!==undefined&&(!Number.isInteger(d.priority)||d.priority<1||d.priority>999))||Object.keys(d).some(k=>!['id','label','priority'].includes(k)))throw error(400,'Tên AI cần 1–80 ký tự.');const changed=d.priority===undefined?await sql(env,'UPDATE app_ai SET label=? WHERE id=?',[d.label.trim(),d.id]):await sql(env,'UPDATE app_ai SET label=?,priority=? WHERE id=?',[d.label.trim(),d.priority,d.id]);if(!changed.changes)throw error(404,'Không tìm thấy cấu hình AI.');return json({ok:true});}if(d.job!==undefined){const row=(await sql(env,'SELECT provider,vision,model FROM app_ai WHERE id=?',[String(d.id)])).rows[0];if(!row)throw error(404,'Không tìm thấy AI.');const nextModel=d.job==='speech'?'gemini-2.5-flash-preview-tts':/tts|text-to-speech/i.test(row.model)?'gemini-flash-latest':row.model;const vision=d.job==='image'?true:row.vision;const job=validateJob(d.job,row.provider,vision,nextModel);await sql(env,'INSERT INTO app_ai_jobs(id,job) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET job=excluded.job',[String(d.id),job]);await sql(env,"UPDATE app_ai SET model=?,vision=?,cooldown=0,status='Chưa kiểm tra công việc mới',updated_at=? WHERE id=?",[nextModel,vision?1:0,Date.now(),String(d.id)]);return json({ok:true});}if(d.model!==undefined){const model=String(d.model).trim().replace(/^models\//,'');if(!/^[a-zA-Z0-9._:/-]{1,100}$/.test(model))throw error(400,'Mã model không hợp lệ.');const configured=(await sql(env,aiSelect+' WHERE id=?',[String(d.id)])).rows[0];if(configured?.job==='speech'&&model!=='gemini-2.5-flash-preview-tts')throw error(400,'Nhóm Giọng nói cần model gemini-2.5-flash-preview-tts.');if(configured?.job)validateJob(configured.job,configured.provider,configured.vision,model);if(configured?.provider==='openrouter'&&!isFreeRouterModel(model))throw error(400,'Chỉ dùng openrouter/free hoặc mã kết thúc bằng :free.');await sql(env,'UPDATE app_ai SET model=?,cooldown=0,status=?,updated_at=? WHERE id=?',[model,'Chưa kiểm tra',Date.now(),String(d.id)]);return json({ok:true});}await sql(env,'UPDATE app_ai SET enabled=?,priority=?,updated_at=? WHERE id=?',[d.enabled?1:0,Math.max(0,Math.min(999,Number(d.priority)||0)),Date.now(),String(d.id)]);return json({ok:true});}if(path==='/api/admin/ai'&&request.method==='DELETE'){const d=await body(request,1000);await sql(env,'DELETE FROM app_ai WHERE id=?',[String(d.id)]);await sql(env,'DELETE FROM app_ai_jobs WHERE id=?',[String(d.id)]);return json({ok:true});}if(path==='/api/admin/ai/test'&&request.method==='POST'){const d=await body(request,500);const row=(await sql(env,aiSelect+' WHERE id=?',[String(d.id)])).rows[0];if(row?.job==='speech'||/tts/i.test(row?.model||'')){await generateSpeech(env,u,{text:'Guten Tag!',preview:true,voice:'Kore'},String(d.id));return json({ok:true,tested:'speech',model:'gemini-2.5-flash-preview-tts'});}const job=row?.job||(row?.vision?'image':'text');const image={mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII='};const result=await runAI(env,u,{prompt:job==='image'?'Inspect the attached test image. Return JSON {"ok":true}.':'Return JSON {"ok":true}.',task:job,attachments:job==='image'?[image]:[]},String(d.id));await sql(env,'UPDATE app_ai SET status=? WHERE id=?',['Đã thử tác vụ '+job+' · '+new Date().toISOString(),String(d.id)]);return json({...result,tested:job});}if(path==='/api/admin/users'&&request.method==='GET'){const onlyAdmins=new URL(request.url).searchParams.get('role')==='super_admin';return json({items:(await sql(env,onlyAdmins?"SELECT id,email,role,blocked,created_at FROM app_users WHERE role='super_admin' ORDER BY email":'SELECT id,email,role,blocked,created_at FROM app_users ORDER BY created_at DESC LIMIT 500')).rows.map(target=>({...target,canDelete:target.id!==u.id&&!adminEmails(env).includes(target.email),deleteReason:target.id===u.id?'Không thể tự xóa tài khoản đang đăng nhập.':adminEmails(env).includes(target.email)?'Tài khoản quản trị được bảo vệ trong cấu hình hệ thống.':''}))});}if(path==='/api/admin/users'&&request.method==='DELETE')return json(await deleteUserAccount(env,u,await body(request,1000)));if(path==='/api/admin/users'&&request.method==='PATCH'){const d=await body(request,500);if(Object.hasOwn(d,'role'))return json(await manageAdminRole(env,u,d));if(typeof d.blocked!=='boolean'||typeof d.id!=='string'||Object.keys(d).some(k=>!['id','blocked'].includes(k)))throw error(400,'Yêu cầu khóa tài khoản không hợp lệ.');if(d.id===u.id)throw error(400,'Không thể tự khóa tài khoản.');await sql(env,"UPDATE app_users SET blocked=? WHERE id=? AND role='user'",[d.blocked?1:0,String(d.id)]);if(d.blocked)await sql(env,'DELETE FROM app_sessions WHERE user_id=?',[String(d.id)]);return json({ok:true});}if(path==='/api/admin/config'&&request.method==='PUT'){const d=await body(request,3000);const value={name:String(d.name||'Elio Einfach').slice(0,60),headline:String(d.headline||'').slice(0,160),intro:String(d.intro||'').slice(0,1000),logo:/^https:\/\//.test(d.logo||'')?String(d.logo).slice(0,500):'',accent:/^#[0-9a-f]{6}$/i.test(d.accent||'')?d.accent:'#26754b',font:d.font==='handwriting'?'handwriting':'lexend',germanSpeechVoice:["Kore","Puck","Charon","Aoede","Sulafat","Achird","Achernar","Algieba","Gacrux","Vindemiatrix","device","piper:thorsten"].includes(d.germanSpeechVoice)?d.germanSpeechVoice:'Kore',germanSpeechRate:Math.max(.5,Math.min(1.3,Number(d.germanSpeechRate)||.9)),germanSpeechFallbackVoice:['Kore','Sulafat','Algieba','Aoede'].includes(d.germanSpeechFallbackVoice)?d.germanSpeechFallbackVoice:'Kore'};await sql(env,"INSERT INTO app_config(name,value) VALUES('site',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",[JSON.stringify(value)]);return json({ok:true});}}
 throw error(404,'Không tìm thấy API.');}

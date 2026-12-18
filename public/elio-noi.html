@@ -179,6 +179,11 @@ body.dark .talk-fallback{background:#2b2413;border-color:#5c4a17;color:#f2d492}
 .talk-fallback input{flex:1;min-width:0;background:var(--card);border:1.5px solid var(--line);border-radius:999px;
   padding:12px 16px;color:var(--ink);outline:none}
 .talk-fallback button{background:#000;color:#fff;border-radius:999px;padding:12px 20px;font-weight:750;flex:none}
+.talk-current-topic{max-width:640px;margin:10px auto 2px;background:var(--soft);border:1.5px solid var(--line);border-radius:16px;padding:10px 14px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:center;text-align:center}
+.talk-current-topic span{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.talk-current-topic b{font-size:16px}
+.talk-current-topic button,.talk-change-topic{background:var(--card);border:1.5px solid var(--line);border-radius:999px;padding:6px 12px;font-weight:750;cursor:pointer}
+.talk-change-topic{margin-top:8px}
 .talk-history{margin-top:14px}
 .talk-summary .rich{font-size:15.5px}
 .talk-wordchips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
@@ -472,7 +477,7 @@ const TALK_TOPICS=['Phỏng vấn buồng phòng','Giới thiệu bản thân','
 let talkRequestDraft='';
 let talk={phase:'idle',turns:[],startedAt:0,hintLevel:0,showLog:false,summary:'',summaryWords:[],request:'',
   savedWords:false,recognition:null,silenceTimer:null,finalText:'',interim:'',lastAi:'',busy:false,
-  lastHeard:'',showHeard:true,hintText:'',
+  lastHeard:'',showHeard:true,hintText:'',topicStartIdx:0,topicJustChanged:false,research:'',researchSources:[],researchNote:'',
   error:'',fallback:false,expGiven:false,sessionId:0};
 const talkSupported=()=>!!(window.SpeechRecognition||window.webkitSpeechRecognition);
 function talkHistory(){const p=prefs();if(!Array.isArray(p.talkHistory))p.talkHistory=[];return p.talkHistory;}
@@ -543,9 +548,9 @@ function renderTalk(app){
       +'</div>');
     return;
   }
-  const status={thinking:'Winner đang nghĩ…',speaking:'Winner đang nói',listening:'Đang nghe anh…',
+  const status={researching:'Đang tìm hiểu chủ đề…',thinking:'Winner đang nghĩ…',speaking:'Winner đang nói',listening:'Đang nghe anh…',
     paused:'Đã tạm dừng mic',error:'Có trục trặc nhỏ'}[talk.phase]||'Đang nói chuyện';
-  const sub={thinking:'Anh chờ một chút nhé.',
+  const sub={researching:'Winner đang tìm thông tin thật trên mạng về nội dung anh chọn, chờ em một chút nhé.',thinking:'Anh chờ một chút nhé.',
     speaking:'Anh nghe Winner nói, xong mic tự mở.',
     listening:'Anh nói tiếng Đức tự nhiên, nói xong im lặng 2–3 giây là tự gửi.',
     paused:'Bấm nút mic lớn để nói tiếp, hoặc nghe lại câu của Winner.',
@@ -553,9 +558,11 @@ function renderTalk(app){
   app.innerHTML=shell('<div class="page talk-page"><div class="talk-card talk-call talk-state-'+talk.phase+'" id="talk-call">'
     +'<div class="talk-avatar-wrap"><div class="talk-ring"></div>'
     +'<img class="talk-avatar" src="'+WINNER_AVATAR+'" alt="Winner"></div>'
-    +'<div class="talk-name">Winner</div><div class="talk-role">'
-    +(talk.request?'Đang học: '+esc(talk.request.length>90?talk.request.slice(0,90)+'…':talk.request)
-      :'Talk to talk · nói chuyện thường ngày')+'</div>'
+    +'<div class="talk-name">Winner</div>'
+    +(talk.request?'<div class="talk-current-topic"><span>Nội dung đang học</span><b>'+esc(talk.request)+'</b>'
+      +'<button onclick="talkChangeTopic()">Đổi nội dung</button></div>'
+      :'<div class="talk-role">Talk to talk · nói chuyện thường ngày</div>'
+        +'<button class="talk-change-topic" onclick="talkChangeTopic()">Chọn nội dung học</button>')
     +'<div class="talk-status" id="talk-status">'+esc(status)+'</div>'
     +'<div class="talk-status-sub" id="talk-sub">'+esc(sub)+'</div>'
     +talkHeardHtml()
@@ -573,6 +580,7 @@ function renderTalk(app){
       +'Muốn nói thật, anh mở bằng Chrome/Edge và bấm Cho phép micro nhé.'
       +'<div class="row2"><input id="talk-typed" lang="de" placeholder="Gõ câu tiếng Đức của anh…" '
       +'onkeydown="if(event.key===\'Enter\')talkSendTyped()"><button onclick="talkSendTyped()">Gửi</button></div></div>':'')
+    +(talk.researchNote?'<div class="note" style="margin-top:10px">'+esc(talk.researchNote)+'</div>':'')
     +(talk.showLog?'<div class="talk-log" id="talk-log">'+talkLogHtml()+'</div>':'')
     +'</div></div>');
 }
@@ -720,24 +728,43 @@ async function talkSpeak(text,session){
   });
 }
 function talkPrompt(userText){
-  const hist=talk.turns.slice(-12).map(t=>(t.who==='ai'?'Winner: ':'Elio: ')+t.text).join('\n');
+  const from=Math.max(0,talk.topicStartIdx||0);
+  const sessionTurns=talk.turns.slice(from);
+  const hist=sessionTurns.slice(-10).map(t=>(t.who==='ai'?'Winner: ':'Elio: ')+t.text).join('\n');
   const req=String(talk.request||'').trim();
-  return 'Bạn là Winner, bạn bè thân thiện nói chuyện bằng tiếng Đức với Elio, người Việt học tiếng Đức trình độ B1 chưa vững, ngại nói và hay khựng. '
-    +(req
-      ?'Nội dung Elio yêu cầu học hôm nay: "'+req+'" (có thể viết bằng tiếng Việt hoặc tiếng Đức). '
-        +'Bám sát nội dung này suốt buổi: bắt chuyện và hỏi quanh nội dung đó, dạy từ và câu liên quan ngay trong lúc nói một cách tự nhiên — '
-        +'mỗi lượt giới thiệu tối đa 1 từ hoặc cụm mới gắn trong câu của bạn, rồi hỏi để Elio dùng lại từ/câu đó. '
-        +'Nếu nội dung là tình huống như phỏng vấn, mua sắm, gọi món thì đóng vai phù hợp (người phỏng vấn, nhân viên bán hàng…) nhưng vẫn thân thiện, dễ nghe, trình độ B1. '
-        +'Không liệt kê bài học, không giảng dài; đây vẫn là nói chuyện bằng giọng, không phải bài viết. '
-      :'Đây là talk to talk tự do, không kịch bản cứng. Chủ đề thường ngày: hôm nay thế nào, ăn uống, công việc, cuối tuần, sở thích, gia đình, học tiếng Đức, thời tiết, quê nhà. '
-        +'Elio lái sang chủ đề khác thì theo anh ấy; câu chuyện cạn thì đổi chủ đề mềm. ')
+  const userTurns=sessionTurns.filter(t=>t.who==='user').length;
+  const stage=userTurns<2?'mở đầu: hỏi câu dễ nhất quanh nội dung, giúp Elio nói được ngay'
+    :userTurns<6?'luyện sâu dần: hỏi tiếp chi tiết, tình huống và lý do vẫn trong nội dung'
+    :'mở rộng trong nội dung: hỏi tình huống khó hơn một chút, cho Elio dùng lại từ/câu đã học';
+  const anchor=req
+    ?'=== NEO CHỦ ĐỀ BẮT BUỘC ===\n'
+      +'Nội dung duy nhất của buổi này: "'+req+'" (Elio có thể viết tiếng Việt hoặc tiếng Đức).\n'
+      +'Mọi câu Winner nói và mọi câu hỏi Winner đặt ra PHẢI trực tiếp thuộc nội dung trên. '
+      +'Không tự đổi sang chuyện thường ngày, thời tiết, ăn uống, cuối tuần, gia đình, sở thích hay bất kỳ chủ đề nào khác, '
+      +'trừ khi chính nội dung trên bao gồm chủ đề đó hoặc Elio nói rõ muốn đổi chủ đề. '
+      +'Không kể chuyện cá nhân của Winner ngoài nội dung. Không hỏi câu chung chung kiểu "Wie geht es dir?" hay "Was hast du heute gemacht?" nếu không gắn trực tiếp với nội dung.\n'
+      +'Nếu Elio trả lời ngắn, bí, nói không rõ hoặc lạc đề: đừng đi theo phần lạc đề; đáp ngắn gọn rồi kéo nhẹ về nội dung bằng một câu hỏi dễ hơn, vẫn đúng nội dung. '
+      +'Nếu nội dung là tình huống (phỏng vấn, mua sắm, gọi món, ở khách sạn…), Winner giữ nguyên vai phù hợp suốt buổi (người phỏng vấn, nhân viên…) và hỏi như tình huống thật. '
+      +'Mỗi lượt giới thiệu tối đa 1 từ/cụm mới thuộc nội dung, gắn tự nhiên trong câu, rồi hỏi để Elio dùng lại. Không liệt kê bài học, không giảng dài.\n'
+      +(talk.research?'Kiến thức đã nghiên cứu trên mạng về nội dung này (chỉ dùng thông tin trong đây và kiến thức chắc chắn, không bịa số liệu/tên riêng):\n'+talk.research+'\n':'')
+      +'Tiến trình buổi: Elio đã nói '+userTurns+' lượt trong nội dung này; giai đoạn hiện tại: '+stage+'.\n'
+      +'Trước khi trả lời, tự kiểm tra thầm: câu sắp nói có trực tiếp thuộc "'+req+'" không? Nếu không, bỏ và viết lại câu khác đúng nội dung.\n'
+      +'=== HẾT NEO CHỦ ĐỀ ===\n'
+    :'Đây là talk to talk tự do, không kịch bản cứng. Chủ đề thường ngày: hôm nay thế nào, ăn uống, công việc, cuối tuần, sở thích, gia đình, học tiếng Đức, thời tiết, quê nhà. '
+      +'Elio lái sang chủ đề khác thì theo anh ấy; câu chuyện cạn thì đổi chủ đề mềm. Chia sẻ ngắn về mình để câu chuyện hai chiều nhưng đừng nói dài.\n';
+  return 'Bạn là Winner, nói chuyện bằng tiếng Đức với Elio, người Việt học tiếng Đức trình độ B1 chưa vững, ngại nói và hay khựng. '
+    +'Giọng thân thiện, kiên nhẫn, dễ nghe.\n'
+    +anchor
     +'Quy tắc bắt buộc: chỉ trả lời đúng phần Winner nói thành tiếng, bằng tiếng Đức đơn giản B1, tối đa 2 câu ngắn, mỗi lượt chỉ hỏi 1 câu. '
     +'Không nói hộ, không sửa lỗi cắt mạch, không giảng ngữ pháp, không dịch, không JSON, không markdown, không ghi chú tiếng Việt. '
-    +'Elio trả lời ngắn thì hỏi tiếp gần gũi. Elio bí, chèn tiếng Việt hoặc nói không rõ thì nhắc nhẹ bằng tiếng Đức thật đơn giản và hỏi lại dễ hơn. '
-    +'Chia sẻ ngắn về mình để câu chuyện hai chiều nhưng đừng nói dài.\n'
-    +(hist?'Hội thoại tới giờ:\n'+hist+'\n':'')
-    +(userText?'Elio vừa nói: "'+userText+'"\nWinner đáp và hỏi tiếp:'
-      :(req?'Hãy chào ngắn, vào thẳng nội dung Elio yêu cầu và hỏi câu đầu tiên thật dễ trả lời quanh nội dung đó.'
+    +'Elio bí, chèn tiếng Việt hoặc nói không rõ thì nhắc nhẹ bằng tiếng Đức thật đơn giản và hỏi lại dễ hơn'
+    +(req?', vẫn trong nội dung bắt buộc':'')+'.\n'
+    +(hist?'Hội thoại trong nội dung hiện tại tới giờ:\n'+hist+'\n':'')
+    +(talk.topicJustChanged&&req?'Elio vừa đổi nội dung học sang: "'+req+'". Hãy xác nhận thật ngắn bằng tiếng Đức rồi hỏi ngay câu đầu tiên quanh nội dung mới, không nhắc lại chủ đề cũ.\n':'')
+    +(userText?'Elio vừa nói: "'+userText+'"\n'
+      +(req?'Nhắc lại neo chủ đề: nội dung duy nhất là "'+req+'". Câu đáp và câu hỏi tiếp theo của Winner phải trực tiếp thuộc nội dung này, không lạc sang chuyện khác.\n':'')
+      +'Winner đáp và hỏi tiếp:'
+      :(req?'Hãy chào thật ngắn, vào thẳng nội dung "'+req+'" và hỏi câu đầu tiên thật dễ trả lời quanh đúng nội dung đó. Không hỏi chuyện thường ngày ngoài nội dung.'
         :'Hãy chào và bắt chuyện tự nhiên, hỏi Elio hôm nay thế nào hoặc một câu thường ngày dễ trả lời.'));
 }
 async function talkAiReply(userText,session){
@@ -755,25 +782,91 @@ async function talkAiReply(userText,session){
   if(obj&&typeof obj==='object')text=obj.answer||obj.text||obj.reply||'';
   text=String(text||'').replace(/```[a-z]*|```/gi,'').replace(/[*#>`]/g,'').trim();
   if(!text){talkSetPhase('error','Winner chưa trả lời được lúc này. Anh bấm Thử lại giúp em nhé.');return;}
-  talk.lastAi=text;talk.hintLevel=0;
+  talk.lastAi=text;talk.hintLevel=0;talk.topicJustChanged=false;
   talk.turns.push({who:'ai',text,at:Date.now()});
   talkSetPhase('speaking');
   await talkSpeak(text,session);
   if(session!==talk.sessionId)return;
   talkListen(session);
 }
-window.startTalk=()=>{
+
+function talkResearchCache(){const p=prefs();if(!p.talkResearchCache||typeof p.talkResearchCache!=='object')p.talkResearchCache={};return p.talkResearchCache;}
+async function talkResearch(req,session){
+  if(!req)return;
+  const key=req.toLowerCase().replace(/\s+/g,' ').trim();
+  const cache=talkResearchCache(),hit=cache[key];
+  if(hit&&Date.now()-hit.at<7*86400000&&hit.brief){
+    talk.research=hit.brief;talk.researchSources=hit.sources||[];
+    talk.researchNote='Đã có sẵn nghiên cứu về chủ đề này, Winner nói bám theo đó.';
+    return;
+  }
+  talkSetPhase('researching');
+  try{
+    const work=(async()=>{
+      const r=await api('/api/speaking/research','POST',{topic:req});
+      const sources=(r&&r.sources)||[];
+      if(!sources.length)throw new Error('no sources');
+      const srcText=sources.map((x,i)=>'['+(i+1)+'] '+x.title+' — '+x.snippet).join('\n');
+      let brief=await ai('Elio sắp luyện nói tiếng Đức B1 về nội dung: "'+req+'". '
+        +'Dưới đây là kết quả tìm kiếm thật trên mạng. Chỉ dùng thông tin trong các nguồn này, không bịa thêm số liệu, tên riêng hay sự kiện. '
+        +'Tóm tắt ngắn gọn để gia sư nói chuyện đúng và sâu về chủ đề, đúng 4 mục, văn bản thường, không JSON:\n'
+        +'Ý CHÍNH: 3-5 gạch đầu dòng sự thật/ý quan trọng nhất.\n'
+        +'TỪ VỰNG: 8-12 từ/cụm tiếng Đức quan trọng kèm der/die/das nếu là danh từ — nghĩa tiếng Việt.\n'
+        +'CÂU HỎI GỢI MỞ: 6-8 câu hỏi tiếng Đức B1 gia sư có thể hỏi Elio, từ dễ đến sâu dần, bám đúng nội dung.\n'
+        +'TÌNH HUỐNG/VAI: nếu nội dung là tình huống, nêu vai gia sư đóng và diễn biến hợp lý; nếu không, ghi không áp dụng.\n'
+        +'Nguồn:\n'+srcText,'speaking.research','text');
+      const obj=parseJSON(brief);if(obj&&typeof obj==='object')brief=obj.answer||obj.text||'';
+      brief=String(brief||'').trim().slice(0,4000);
+      if(!brief)throw new Error('no brief');
+      return {brief,sources:sources.slice(0,8).map(x=>({title:x.title,url:x.url}))};
+    })();
+    const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),25000));
+    const done=await Promise.race([work,timeout]);
+    if(session!==talk.sessionId)return;
+    talk.research=done.brief;talk.researchSources=done.sources;
+    talk.researchNote='Winner đã tìm hiểu '+done.sources.length+' nguồn về chủ đề này.';
+    cache[key]={at:Date.now(),brief:done.brief,sources:done.sources};
+    const keys=Object.keys(cache).sort((a,b)=>cache[b].at-cache[a].at);
+    keys.slice(20).forEach(k=>delete cache[k]);
+    scheduleSync();
+  }catch(e){
+    if(session!==talk.sessionId)return;
+    talk.research='';talk.researchSources=[];
+    talk.researchNote='Chưa tìm được thông tin trên mạng lúc này, Winner vẫn bám nội dung anh chọn bằng kiến thức sẵn có.';
+  }
+}
+window.startTalk=async()=>{
   const box=$('#talk-request');
   const req=(box?box.value:(talkRequestDraft||talk.request||'')).trim().slice(0,500);
   talkRequestDraft=req;
   stopTalk(false);
   saveTalkRequest(req);
   talk={...talk,phase:'thinking',turns:[],startedAt:Date.now(),hintLevel:0,showLog:false,request:req,
-    summary:'',summaryWords:[],savedWords:false,finalText:'',interim:'',lastAi:'',error:'',
-    lastHeard:'',hintText:'',showHeard:prefs().talkShowHeard!==false,
+    summary:'',summaryWords:[],savedWords:false,finalText:'',interim:'',lastAi:'',error:'',research:'',researchSources:[],researchNote:'',
+    lastHeard:'',hintText:'',topicStartIdx:0,topicJustChanged:false,showHeard:prefs().talkShowHeard!==false,
     fallback:!talkSupported(),expGiven:false,sessionId:talk.sessionId+1};
   render();
-  talkAiReply('',talk.sessionId);
+  const session=talk.sessionId;
+  await talkResearch(req,session);
+  if(session!==talk.sessionId)return;
+  talkAiReply('',session);
+};
+window.talkChangeTopic=async()=>{
+  const next=window.prompt('Anh muốn đổi sang nội dung học gì?',talk.request||'');
+  if(next===null)return;
+  const req=next.trim().slice(0,500);
+  if(req===String(talk.request||'').trim())return;
+  stopTalkRecognition();stopTalkSpeech();
+  talk.request=req;talkRequestDraft=req;saveTalkRequest(req);
+  talk.topicStartIdx=talk.turns.length;talk.topicJustChanged=!!req;
+  talk.hintLevel=0;talk.hintText='';talk.lastHeard='';talk.finalText='';talk.interim='';
+  talk.research='';talk.researchSources=[];talk.researchNote='';
+  talk.sessionId++;
+  render();
+  const session=talk.sessionId;
+  await talkResearch(req,session);
+  if(session!==talk.sessionId)return;
+  talkAiReply('',session);
 };
 window.talkRetry=()=>{
   const lastUser=[...talk.turns].reverse().find(t=>t.who==='user');
@@ -918,6 +1011,7 @@ window.endTalk=async()=>{
       +'**Câu nên nói lại** (tối đa 3 câu tiếng Đức ngắn đúng giọng B1), '
       +'**Từ nên nhớ** (5-8 gạch đầu dòng, mỗi dòng đúng dạng: từ/cụm tiếng Đức kèm der/die/das nếu là danh từ — nghĩa tiếng Việt). '
       +'Lưu ý chữ của Elio là máy nhận diện giọng nghe được, có thể sai do phát âm hoặc máy nghe nhầm; nhắc nhẹ điểm đó, không chấm điểm gắt.\n'
+      +(talk.researchSources&&talk.researchSources.length?'Nguồn đã nghiên cứu trước buổi: '+talk.researchSources.map(x=>x.title+' ('+x.url+')').join('; ')+'. Cuối tổng kết thêm mục **Nguồn tham khảo** liệt kê các nguồn này dạng gạch đầu dòng tên nguồn — đường dẫn.\n':'')
       +'Bản ghi:\n'+transcript,'speaking.feedback','text');
   }catch(e){summary='';}
   if(session!==talk.sessionId)return;
