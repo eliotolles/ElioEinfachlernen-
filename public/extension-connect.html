@@ -1,0 +1,14 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Kết nối Elio Song Ngữ</title>
+<style>body{font-family:Inter,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px;box-sizing:border-box}.card{background:#1e293b;border-radius:20px;padding:32px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4)}h1{font-size:24px;margin:0 0 8px}p{color:#94a3b8;line-height:1.55}#status{font-weight:650;color:#fbbf24;min-height:24px}label{display:block;margin:14px 0 6px;font-size:14px}input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid #475569;background:#0f172a;color:#fff;font:inherit}button{width:100%;margin-top:20px;padding:13px;border:0;border-radius:999px;background:#2563eb;color:#fff;font:inherit;font-weight:700;cursor:pointer}#form{display:none}</style></head>
+<body><main class="card"><h1>🔑 Kết nối Elio Song Ngữ</h1>
+<p>Đăng nhập một lần ở trang chính thức này, tiện ích sẽ tự nhận tài khoản Elio Einfach của anh để dùng AI dịch lại và đồng bộ Bộ từ. Mật khẩu không đi qua tiện ích.</p>
+<p id="status">Đang kiểm tra đăng nhập…</p>
+<form id="form"><label>Email<input id="email" type="email" autocomplete="email" required></label>
+<label>Mật khẩu<input id="password" type="password" autocomplete="current-password" required></label>
+<button>Đăng nhập và kết nối tiện ích</button></form></main>
+<script>
+const statusEl=document.getElementById('status'),form=document.getElementById('form');
+async function check(){const r=await fetch('/api/auth/me',{credentials:'same-origin'});if(r.ok){statusEl.textContent='Đã đăng nhập ✓ Đang bàn giao phiên cho tiện ích…';form.style.display='none';document.body.dataset.elioLoggedIn='1';}else{statusEl.textContent='Anh đăng nhập Elio Einfach để kết nối tiện ích nhé.';form.style.display='block';}}
+form.onsubmit=async e=>{e.preventDefault();statusEl.textContent='Đang đăng nhập…';const r=await fetch('/api/auth/login',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('email').value,password:document.getElementById('password').value})});const d=await r.json().catch(()=>({}));if(!r.ok){statusEl.textContent=d.error||'Đăng nhập chưa được, anh thử lại nhé.';return;}check();};
+check();
+</script></body></html>
