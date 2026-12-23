@@ -33,6 +33,19 @@ test('winner queue endpoints reject bad token and list pending',async()=>{
   assert.equal(q.status,200);assert.equal(q.body.items.length,1);
   assert.equal(q.body.items[0].youtubeId,'rKhZjWs8MYQ');
 });
+test('winner progress updates percent/stage and user status exposes them',async()=>{
+  assert.equal((await call('/api/winner/transcribe-progress','POST',{youtubeId:'rKhZjWs8MYQ',stage:'transcribing',progress:42})).status,401);
+  const r=await call('/api/winner/transcribe-progress','POST',{youtubeId:'rKhZjWs8MYQ',stage:'transcribing',progress:42},'',winner);
+  assert.equal(r.status,200);assert.equal(r.body.progress,42);assert.equal(r.body.stage,'transcribing');
+  const status=await call('/api/listening/transcribe-request?youtubeId=rKhZjWs8MYQ','GET',null,user.cookie);
+  assert.equal(status.body.request.status,'pending');
+  assert.equal(status.body.request.progress,42);
+  assert.equal(status.body.request.stage,'transcribing');
+  assert.equal(typeof status.body.request.requestedAt,'number');
+  assert.equal(typeof status.body.request.updatedAt,'number');
+  const clamped=await call('/api/winner/transcribe-progress','POST',{youtubeId:'rKhZjWs8MYQ',stage:'bogus',progress:250},'',winner);
+  assert.equal(clamped.body.progress,100);assert.equal(clamped.body.stage,'transcribing');
+});
 test('winner submit pushes cues into library, marks done, never overwrites youtube cues',async()=>{
   const cues=[{start:0.02,end:3.1,text:'- Anna, könntest du mir bitte kurz helfen?'},{start:3.6,end:9,text:'Ich versuche gerade etwas zu bestellen.'}];
   const r=await call('/api/winner/transcribe-submit','POST',{youtubeId:'rKhZjWs8MYQ',cues},'',winner);
@@ -43,7 +56,7 @@ test('winner submit pushes cues into library, marks done, never overwrites youtu
   assert.equal(video.cues[0].text,'Anna, könntest du mir bitte kurz helfen?');
   assert.equal(video.transcriptSource,'winner');
   const status=await call('/api/listening/transcribe-request?youtubeId=rKhZjWs8MYQ','GET',null,user.cookie);
-  assert.equal(status.body.request.status,'done');
+  assert.equal(status.body.request.status,'done');assert.equal(status.body.request.progress,100);assert.equal(status.body.request.stage,'done');
   // Existing YouTube cues are preserved even if a submit arrives for that video.
   await call('/api/listening/transcribe-request','POST',{youtubeId:'abcdefghijk',videoId:'v-cc',title:'Has CC'},user.cookie);
   const r2=await call('/api/winner/transcribe-submit','POST',{youtubeId:'abcdefghijk',cues},'',winner);

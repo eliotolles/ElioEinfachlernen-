@@ -2549,24 +2549,81 @@ document.addEventListener('keydown',e=>{
 /* Video không có CC: gửi yêu cầu vào hàng đợi để Winner nghe chép,
    chép xong phụ đề được đẩy vào thư viện, tải lại trang là thấy. */
 const winnerStatusCache={};
+let winnerPollTimer=null,winnerPollVideoId=null;
+function winnerElapsed(req){
+  const ms=Math.max(0,Date.now()-(req.requestedAt||Date.now()));
+  const min=Math.floor(ms/60000);
+  if(min<1)return 'chưa đầy 1 phút';
+  if(min<60)return min+' phút';
+  return Math.floor(min/60)+' giờ '+(min%60)+' phút';
+}
+function winnerStageText(req){
+  const pct=Math.max(0,Math.min(100,Math.round(Number(req.progress)||0)));
+  if(req.stage==='downloading')return 'Winner đang tải tiếng video về để chép… (đã chờ '+winnerElapsed(req)+')';
+  if(req.stage==='submitting')return 'Winner chép xong rồi, đang đẩy phụ đề vào thư viện của anh… '+pct+'% (đã chờ '+winnerElapsed(req)+')';
+  if(req.stage==='transcribing')return 'Winner đang nghe và chép phụ đề cho anh… '+pct+'% (đã chờ '+winnerElapsed(req)+')';
+  return 'Đã gửi cho Winner rồi anh ạ, em sẽ chép ngay khi tới lượt. (đã chờ '+winnerElapsed(req)+')';
+}
 function winnerNoteText(req){
   if(!req)return '';
-  if(req.status==='pending')return 'Đã gửi cho Winner rồi anh ạ, em chép xong phụ đề sẽ tự hiện khi anh tải lại trang.';
-  if(req.status==='done')return 'Winner chép xong rồi anh ạ, anh tải lại trang là thấy phụ đề nhé.';
+  if(req.status==='pending')return winnerStageText(req);
+  if(req.status==='done')return 'Winner chép xong rồi anh ạ, phụ đề đang hiện luôn đây nhé.';
   if(req.status==='failed')return 'Lần chép trước chưa được'+(req.note?(' ('+req.note+')'):'')+', anh bấm Nhờ Winner chép phụ đề để em thử lại nhé.';
   return '';
 }
 function showWinnerStatus(req){
   const note=$('#winner-note'),btn=$('#winner-btn');
-  if(note)note.textContent=winnerNoteText(req);
-  if(btn&&req&&(req.status==='pending'||req.status==='done'))btn.disabled=true;
+  if(note){
+    note.textContent=winnerNoteText(req);
+    if(req&&req.status==='pending'){
+      const pct=Math.max(0,Math.min(100,Math.round(Number(req.progress)||0)));
+      const bar=document.createElement('div');
+      bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuenow',pct);
+      bar.style.cssText='height:8px;border-radius:99px;background:rgba(127,127,127,.25);margin:10px auto 0;max-width:420px;overflow:hidden';
+      const fill=document.createElement('div');
+      fill.style.cssText='height:100%;border-radius:99px;background:#2f9e44;transition:width .6s ease;width:'+pct+'%';
+      bar.append(fill);note.append(bar);
+    }
+  }
+  if(btn)btn.disabled=!!(req&&(req.status==='pending'||req.status==='done'));
+}
+function stopWinnerPolling(){clearTimeout(winnerPollTimer);winnerPollTimer=null;winnerPollVideoId=null;}
+async function pollWinnerStatus(v){
+  if(!v||!v.youtubeId||S.demo)return;
+  winnerPollVideoId=v.youtubeId;
+  try{
+    const r=await api('/api/listening/transcribe-request?youtubeId='+encodeURIComponent(v.youtubeId));
+    const req=r&&r.request;
+    if(req){
+      winnerStatusCache[v.youtubeId]=req;
+      if(S.screen==='player'&&S.videoId===v.id)showWinnerStatus(req);
+      if(req.status==='done'){
+        stopWinnerPolling();
+        toast('Winner chép xong phụ đề rồi anh ạ');
+        try{await syncNow();await loadLibrary();if(S.screen==='player')render();}catch(e){}
+        return;
+      }
+      if(req.status==='failed'){stopWinnerPolling();return;}
+    }
+  }catch(e){}
+  if(winnerPollVideoId===v.youtubeId&&S.screen==='player'&&S.videoId===v.id)
+    winnerPollTimer=setTimeout(()=>pollWinnerStatus(v),10000);
+  else stopWinnerPolling();
+}
+function startWinnerPolling(v){
+  if(winnerPollVideoId===v.youtubeId&&winnerPollTimer)return;
+  stopWinnerPolling();
+  winnerPollTimer=setTimeout(()=>pollWinnerStatus(v),10000);
+  winnerPollVideoId=v.youtubeId;
 }
 async function checkWinnerStatus(v){
   if(!v||!v.youtubeId||S.demo)return;
-  if(winnerStatusCache[v.youtubeId]){showWinnerStatus(winnerStatusCache[v.youtubeId]);return;}
+  const cached=winnerStatusCache[v.youtubeId];
+  if(cached){showWinnerStatus(cached);if(cached.status==='pending')startWinnerPolling(v);return;}
   try{
     const r=await api('/api/listening/transcribe-request?youtubeId='+encodeURIComponent(v.youtubeId));
-    if(r&&r.request){winnerStatusCache[v.youtubeId]=r.request;showWinnerStatus(r.request);}
+    if(r&&r.request){winnerStatusCache[v.youtubeId]=r.request;showWinnerStatus(r.request);
+      if(r.request.status==='pending')startWinnerPolling(v);}
   }catch(e){}
 }
 window.requestWinnerTranscribe=async()=>{
@@ -2579,7 +2636,8 @@ window.requestWinnerTranscribe=async()=>{
     const req=r&&r.request;
     if(req)winnerStatusCache[v.youtubeId]=req;
     showWinnerStatus(req);
-    toast(req&&req.status==='done'?'Winner chép xong rồi, anh tải lại trang nhé':'Đã gửi cho Winner, em chép xong phụ đề sẽ tự hiện');
+    if(req&&req.status==='pending')startWinnerPolling(v);
+    toast(req&&req.status==='done'?'Winner chép xong rồi anh ạ':'Đã gửi cho Winner, em chép tới đâu anh thấy tiến độ tới đó');
   }catch(e){
     if(btn)btn.disabled=false;
     if(note)note.textContent='Chưa gửi được yêu cầu: '+e.message;
