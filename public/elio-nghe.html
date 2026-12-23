@@ -1641,7 +1641,7 @@ function renderPlayer(app){
             +'</div>';}).join('')
        +'</div>'
       :'<div class="transcript"><div class="empty" style="border:0">Video chưa có phụ đề.<br>Anh vẫn xem được, bấm nút dưới để thử lấy lại phụ đề tiếng Đức.'
-       +'<div class="btn-row" style="max-width:320px;margin:16px auto 0"><button class="btn" onclick="fetchCaptions()">Lấy phụ đề</button></div>'
+       +'<div class="btn-row" style="max-width:520px;margin:16px auto 0;flex-wrap:wrap"><button class="btn" onclick="fetchCaptions()">Lấy phụ đề</button><button class="btn soft" id="winner-btn" onclick="requestWinnerTranscribe()">Nhờ Winner chép phụ đề</button></div><div id="winner-note" class="note" style="margin-top:12px"></div>'
        +'<div id="cap-note" class="note" style="margin-top:12px"></div></div></div>')
     +'</div></section>'
     +'<aside class="watch-right" id="ai-column"></aside>'
@@ -1657,6 +1657,7 @@ function renderPlayer(app){
   if(hasCues&&missingVi&&prefs().autoTranslate!==false)translateCues(v);
   if(!hasCues&&!autoCaptionTried.has(v.id)){autoCaptionTried.add(v.id);
     setTimeout(()=>{if(S.screen==='player'&&S.videoId===v.id)fetchCaptions();},600);}
+  if(!hasCues)checkWinnerStatus(v);
   fixTitle(v);
   initYouTube(v);
   if(Native)Native.keepScreenOn(true);
@@ -2095,8 +2096,8 @@ function renderPracticeStage(v){
   const host=$('#practice-stage-host');if(!host||!v)return;
   const u=currentUnit(v);
   if(!u){host.innerHTML='<div class="empty" style="margin-top:22px">Video chưa có phụ đề để luyện.'
-    +'<div class="btn-row" style="max-width:320px;margin:16px auto 0"><button class="btn" onclick="fetchCaptions()">Lấy phụ đề</button></div>'
-    +'<div id="cap-note" class="note" style="margin-top:12px"></div></div>';return;}
+    +'<div class="btn-row" style="max-width:520px;margin:16px auto 0;flex-wrap:wrap"><button class="btn" onclick="fetchCaptions()">Lấy phụ đề</button><button class="btn soft" id="winner-btn" onclick="requestWinnerTranscribe()">Nhờ Winner chép phụ đề</button></div><div id="winner-note" class="note" style="margin-top:12px"></div>'
+    +'<div id="cap-note" class="note" style="margin-top:12px"></div></div>';checkWinnerStatus(v);return;}
   if(S.mode==='dictation')return renderDictationStage(host,v,u);
   if(S.mode==='cloze')return renderClozeStage(host,v,u);
   return renderShadowingStage(host,v,u);
@@ -2545,6 +2546,45 @@ document.addEventListener('keydown',e=>{
   }
 });
 /* ---------- lấy phụ đề + dịch ---------- */
+/* Video không có CC: gửi yêu cầu vào hàng đợi để Winner nghe chép,
+   chép xong phụ đề được đẩy vào thư viện, tải lại trang là thấy. */
+const winnerStatusCache={};
+function winnerNoteText(req){
+  if(!req)return '';
+  if(req.status==='pending')return 'Đã gửi cho Winner rồi anh ạ, em chép xong phụ đề sẽ tự hiện khi anh tải lại trang.';
+  if(req.status==='done')return 'Winner chép xong rồi anh ạ, anh tải lại trang là thấy phụ đề nhé.';
+  if(req.status==='failed')return 'Lần chép trước chưa được'+(req.note?(' ('+req.note+')'):'')+', anh bấm Nhờ Winner chép phụ đề để em thử lại nhé.';
+  return '';
+}
+function showWinnerStatus(req){
+  const note=$('#winner-note'),btn=$('#winner-btn');
+  if(note)note.textContent=winnerNoteText(req);
+  if(btn&&req&&(req.status==='pending'||req.status==='done'))btn.disabled=true;
+}
+async function checkWinnerStatus(v){
+  if(!v||!v.youtubeId||S.demo)return;
+  if(winnerStatusCache[v.youtubeId]){showWinnerStatus(winnerStatusCache[v.youtubeId]);return;}
+  try{
+    const r=await api('/api/listening/transcribe-request?youtubeId='+encodeURIComponent(v.youtubeId));
+    if(r&&r.request){winnerStatusCache[v.youtubeId]=r.request;showWinnerStatus(r.request);}
+  }catch(e){}
+}
+window.requestWinnerTranscribe=async()=>{
+  const v=videoById(S.videoId),btn=$('#winner-btn'),note=$('#winner-note');
+  if(!v||!v.youtubeId)return;
+  if(btn)btn.disabled=true;
+  if(note)note.textContent='Đang gửi yêu cầu cho Winner…';
+  try{
+    const r=await api('/api/listening/transcribe-request','POST',{youtubeId:v.youtubeId,videoId:v.id,title:v.title||''});
+    const req=r&&r.request;
+    if(req)winnerStatusCache[v.youtubeId]=req;
+    showWinnerStatus(req);
+    toast(req&&req.status==='done'?'Winner chép xong rồi, anh tải lại trang nhé':'Đã gửi cho Winner, em chép xong phụ đề sẽ tự hiện');
+  }catch(e){
+    if(btn)btn.disabled=false;
+    if(note)note.textContent='Chưa gửi được yêu cầu: '+e.message;
+  }
+};
 window.fetchCaptions=async()=>{
   const v=videoById(S.videoId),note=$('#cap-note');
   if(note)note.textContent='Đang lấy phụ đề từ YouTube…';

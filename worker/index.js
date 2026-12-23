@@ -3,7 +3,7 @@ const RECORD_LIMIT=1500000,VOCAB_LIMIT=12000000;
 const adminEmails=env=>String(env.ADMIN_EMAILS||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
 const DATA_KEYS=new Set(['studyPlan','learningLab','wc','drafts','vocab','history','settings','events','lessons','grammarAttempts','materials','conversations','srs','examAttempts','activeExam','writingFeedback','vocabSession','grammarSession','chatDrafts','examMediaIndex','reviewHistory','listening','listeningLibrary','listeningV2','listeningLibraryV2']);
 const SHARED_KEYS=new Set(['materials','wc','vocab','listeningLibrary','listeningLibraryV2']);
-const SCHEMA=[`CREATE TABLE IF NOT EXISTS app_mail_sender (id TEXT PRIMARY KEY,secret TEXT NOT NULL,updated_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_google_flows (state_hash TEXT PRIMARY KEY,nonce TEXT NOT NULL,verifier TEXT NOT NULL,next TEXT NOT NULL,expires INTEGER NOT NULL,link_user TEXT)`,`CREATE TABLE IF NOT EXISTS app_google_identities (subject TEXT PRIMARY KEY,user_id TEXT UNIQUE NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_welcome_mail (user_id TEXT PRIMARY KEY,day TEXT NOT NULL,month TEXT NOT NULL,slot INTEGER NOT NULL,created_at INTEGER NOT NULL,UNIQUE(day,slot))`,`CREATE TABLE IF NOT EXISTS app_ai_jobs (id TEXT PRIMARY KEY,job TEXT NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_users (id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','super_admin')),blocked INTEGER NOT NULL DEFAULT 0,password_changed INTEGER NOT NULL,created_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_sessions (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires INTEGER NOT NULL,created_at INTEGER NOT NULL)`,`CREATE INDEX IF NOT EXISTS sessions_user ON app_sessions(user_id)`,`CREATE TABLE IF NOT EXISTS app_records (user_id TEXT NOT NULL,name TEXT NOT NULL,value TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,name))`,`CREATE TABLE IF NOT EXISTS app_shared (name TEXT PRIMARY KEY,value TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_ai (id TEXT PRIMARY KEY,label TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,secret TEXT NOT NULL,priority INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,vision INTEGER NOT NULL DEFAULT 0,cooldown INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'Ready',updated_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_config (name TEXT PRIMARY KEY,value TEXT NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_limits (name TEXT PRIMARY KEY,count INTEGER NOT NULL,until_at INTEGER NOT NULL)`,`CREATE TRIGGER IF NOT EXISTS app_users_delete_private AFTER DELETE ON app_users BEGIN
+const SCHEMA=[`CREATE TABLE IF NOT EXISTS app_mail_sender (id TEXT PRIMARY KEY,secret TEXT NOT NULL,updated_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_google_flows (state_hash TEXT PRIMARY KEY,nonce TEXT NOT NULL,verifier TEXT NOT NULL,next TEXT NOT NULL,expires INTEGER NOT NULL,link_user TEXT)`,`CREATE TABLE IF NOT EXISTS app_google_identities (subject TEXT PRIMARY KEY,user_id TEXT UNIQUE NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_welcome_mail (user_id TEXT PRIMARY KEY,day TEXT NOT NULL,month TEXT NOT NULL,slot INTEGER NOT NULL,created_at INTEGER NOT NULL,UNIQUE(day,slot))`,`CREATE TABLE IF NOT EXISTS app_ai_jobs (id TEXT PRIMARY KEY,job TEXT NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_transcribe_queue (id TEXT PRIMARY KEY,user_id TEXT NOT NULL,youtube_id TEXT NOT NULL,video_id TEXT,title TEXT NOT NULL DEFAULT '',url TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',requested_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,note TEXT NOT NULL DEFAULT '',UNIQUE(user_id,youtube_id))`,`CREATE INDEX IF NOT EXISTS transcribe_queue_status ON app_transcribe_queue(status,requested_at)`,`CREATE TABLE IF NOT EXISTS app_users (id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password_hash TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','super_admin')),blocked INTEGER NOT NULL DEFAULT 0,password_changed INTEGER NOT NULL,created_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_sessions (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires INTEGER NOT NULL,created_at INTEGER NOT NULL)`,`CREATE INDEX IF NOT EXISTS sessions_user ON app_sessions(user_id)`,`CREATE TABLE IF NOT EXISTS app_records (user_id TEXT NOT NULL,name TEXT NOT NULL,value TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,name))`,`CREATE TABLE IF NOT EXISTS app_shared (name TEXT PRIMARY KEY,value TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1,updated_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_ai (id TEXT PRIMARY KEY,label TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,secret TEXT NOT NULL,priority INTEGER NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,vision INTEGER NOT NULL DEFAULT 0,cooldown INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'Ready',updated_at INTEGER NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_config (name TEXT PRIMARY KEY,value TEXT NOT NULL)`,`CREATE TABLE IF NOT EXISTS app_limits (name TEXT PRIMARY KEY,count INTEGER NOT NULL,until_at INTEGER NOT NULL)`,`CREATE TRIGGER IF NOT EXISTS app_users_delete_private AFTER DELETE ON app_users BEGIN
  DELETE FROM app_sessions WHERE user_id=OLD.id;
  DELETE FROM app_records WHERE user_id=OLD.id;
  DELETE FROM app_google_identities WHERE user_id=OLD.id;
@@ -98,6 +98,91 @@ async function setListeningCategory(env,u,data){
  const value=JSON.parse(record.value);if(!value.some(c=>c.kind==='collection'&&c.id===data.collectionId))throw error(404,'Không tìm thấy bộ nghe.');
  let count=0;for(const item of value){if(item.kind==='collection'&&item.id===data.collectionId){item.category=data.category;item.sourceCategory=data.category;}else if(item.kind==='video'&&item.collectionId===data.collectionId){item.category=data.category;count++;}}
  const result=await sql(env,'UPDATE app_shared SET value=?,version=version+1,updated_at=? WHERE name=? AND version=?',[JSON.stringify(value),Date.now(),'listeningLibraryV2',record.version]);if(!result.changes)throw error(409,'Kho nghe vừa thay đổi. Thử lưu nguồn bộ lại.');return {ok:true,count,category:data.category};
+}
+
+/* Hàng đợi "Nhờ Winner chép phụ đề": web (đã đăng nhập) tạo yêu cầu,
+   Winner (agent) đọc hàng đợi và đẩy cues ngược vào listeningV2 của đúng
+   người yêu cầu bằng khóa riêng chỉ dùng cho hàng đợi này (chỉ lưu hash). */
+const WINNER_QUEUE_HASH='62b2bc18fa9bff6346b183a989e5ae4908f0d56cc7a66c55c75cacc54c3da566';
+async function winnerAuth(request,env){
+  const token=(request.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
+  if(!token||await digest(token)!==(env.WINNER_QUEUE_HASH||WINNER_QUEUE_HASH))throw error(401,'Khóa hàng đợi không hợp lệ.');
+}
+function queueRow(r){return r?{id:r.id,youtubeId:r.youtube_id,videoId:r.video_id||null,title:r.title,url:r.url,status:r.status,requestedAt:r.requested_at,updatedAt:r.updated_at,note:r.note||''}:null;}
+async function transcribeRequest(env,u,data){
+  const youtubeId=String(data.youtubeId||'');
+  if(!/^[A-Za-z0-9_-]{11}$/.test(youtubeId))throw error(400,'Mã video không hợp lệ.');
+  const title=String(data.title||'').slice(0,300),url='https://www.youtube.com/watch?v='+youtubeId;
+  const videoId=typeof data.videoId==='string'?data.videoId.slice(0,200):null;
+  const now=Date.now();
+  const existing=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE user_id=? AND youtube_id=?',[u.id,youtubeId])).rows[0];
+  if(existing){
+    if(existing.status==='failed')await sql(env,"UPDATE app_transcribe_queue SET status='pending',note='',video_id=COALESCE(?,video_id),title=?,requested_at=?,updated_at=? WHERE id=?",[videoId,title,now,now,existing.id]);
+    else await sql(env,'UPDATE app_transcribe_queue SET video_id=COALESCE(?,video_id),title=?,updated_at=? WHERE id=?',[videoId,title,now,existing.id]);
+  }else{
+    await sql(env,'INSERT INTO app_transcribe_queue(id,user_id,youtube_id,video_id,title,url,status,requested_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',[crypto.randomUUID(),u.id,youtubeId,videoId,title,url,'pending',now,now]);
+  }
+  const row=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE user_id=? AND youtube_id=?',[u.id,youtubeId])).rows[0];
+  return {request:queueRow(row)};
+}
+async function transcribeStatus(env,u,youtubeId){
+  if(!/^[A-Za-z0-9_-]{11}$/.test(youtubeId||''))throw error(400,'Mã video không hợp lệ.');
+  const row=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE user_id=? AND youtube_id=?',[u.id,youtubeId])).rows[0];
+  return {request:queueRow(row)};
+}
+function cleanWinnerCues(cues){
+  if(!Array.isArray(cues)||!cues.length||cues.length>3000)throw error(400,'Phụ đề không hợp lệ.');
+  const out=[];
+  for(const c of cues){
+    if(!c||typeof c.text!=='string'||!isFinite(c.start)||!isFinite(c.end))continue;
+    const text=c.text.replace(/\s+/g,' ').trim().replace(/^(?:>>+|[-–—•·]+)\s*/,'').trim();
+    if(!text||c.start<0||c.end<=c.start||c.end>21600)continue;
+    out.push({start:Math.round(c.start*1000)/1000,end:Math.round(c.end*1000)/1000,text:text.slice(0,1000)});
+  }
+  out.sort((a,b)=>a.start-b.start);
+  if(!out.length)throw error(400,'Phụ đề trống.');
+  return out;
+}
+/* Đẩy cues vào listeningV2 của một người dùng: chỉ ghi khi video chưa có
+   phụ đề (hoặc bản cũ cũng do Winner chép), giữ nguyên mọi dữ liệu khác,
+   kiểm tra version và thử lại khi xung đột đồng bộ. */
+async function applyWinnerCues(env,userId,youtubeId,cues){
+  for(let attempt=0;attempt<5;attempt++){
+    const rec=(await sql(env,"SELECT value,version FROM app_records WHERE user_id=? AND name='listeningV2'",[userId])).rows[0];
+    if(!rec)return {applied:false,reason:'no-library'};
+    let mine;try{mine=JSON.parse(rec.value);}catch{return {applied:false,reason:'bad-library'};}
+    const videos=Array.isArray(mine.videos)?mine.videos:[];
+    const video=videos.find(v=>v&&v.youtubeId===youtubeId);
+    if(!video)return {applied:false,reason:'video-not-in-library'};
+    if(video.cues&&video.cues.length&&video.transcriptSource!=='winner')return {applied:false,reason:'already-has-cues',count:video.cues.length};
+    video.cues=cues;video.transcriptSource='winner';
+    const result=await sql(env,"UPDATE app_records SET value=?,version=version+1,updated_at=? WHERE user_id=? AND name='listeningV2' AND version=?",[JSON.stringify(mine),Date.now(),userId,rec.version]);
+    if(result.changes)return {applied:true,count:cues.length,videoId:video.id};
+  }
+  return {applied:false,reason:'version-conflict'};
+}
+async function winnerSubmit(env,data){
+  const youtubeId=String(data.youtubeId||'');
+  if(!/^[A-Za-z0-9_-]{11}$/.test(youtubeId))throw error(400,'Mã video không hợp lệ.');
+  const cues=cleanWinnerCues(data.cues);
+  const rows=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE youtube_id=?',[youtubeId])).rows;
+  const results=[];
+  for(const row of rows){
+    const r=await applyWinnerCues(env,row.user_id,youtubeId,cues);
+    results.push({requestId:row.id,...r});
+    if(r.applied||r.reason==='already-has-cues')
+      await sql(env,"UPDATE app_transcribe_queue SET status='done',note=?,updated_at=? WHERE id=?",[r.applied?('Đã chép '+r.count+' câu'):'Video đã có phụ đề',Date.now(),row.id]);
+  }
+  if(!rows.length){
+    /* Chưa có yêu cầu (ví dụ bản chép sẵn): thử mọi thư viện có video này
+       mà chưa có phụ đề, để phụ đề hiện ngay khi anh mở lại. */
+    const libs=(await sql(env,"SELECT user_id FROM app_records WHERE name='listeningV2' AND value LIKE ?",['%'+youtubeId+'%'])).rows;
+    for(const lib of libs){
+      const r=await applyWinnerCues(env,lib.user_id,youtubeId,cues);
+      results.push({requestId:null,...r});
+    }
+  }
+  return {ok:true,youtubeId,count:cues.length,results};
 }
 async function saveRecord(env,u,data,shared=false){if(['listening','listeningLibrary'].includes(data.name)&&(await sql(env,"SELECT name FROM app_config WHERE name='listeningLegacyDisabled'")).rows.length)throw error(410,'Phần nghe cũ đã được đặt lại. Tải lại web để dùng phần nghe mới.');const name=String(data.name);if(['listeningLibrary','listeningLibraryV2'].includes(name))admin(u);if(!DATA_KEYS.has(name))throw error(400,'Không hỗ trợ loại dữ liệu này.');if(shared){admin(u);if(!SHARED_KEYS.has(name))throw error(400,'Invalid shared data.');}if(data.value===undefined||!Number.isInteger(data.version)||data.version<0)throw error(400,'Missing version or data.');if(SHARED_KEYS.has(name)&&!Array.isArray(data.value))throw error(400,'Expected array.');let value=data.value;if(shared&&name==='listeningLibraryV2'){const old=(await sql(env,'SELECT value FROM app_shared WHERE name=?',[name])).rows[0];if(old)value=preserveListeningCategories(value,JSON.parse(old.value));}if(!shared&&SHARED_KEYS.has(name)){const common=(await sql(env,'SELECT value FROM app_shared WHERE name=?',[name])).rows[0];const ids=new Set((common?JSON.parse(common.value):[]).map(x=>x.id).filter(Boolean));value=value.filter(x=>!x.id||!ids.has(x.id));}const serialized=JSON.stringify(value);const limit=['vocab','materials','listening','listeningLibrary','listeningV2','listeningLibraryV2'].includes(name)?VOCAB_LIMIT:RECORD_LIMIT;if(encoder.encode(serialized).length>limit)throw error(413,['vocab','materials','listening','listeningLibrary','listeningV2','listeningLibraryV2'].includes(name)?'Kho tài liệu hoặc từ vựng vượt 12 MB. Hãy chia nhỏ kho.':'Một mục dữ liệu vượt 1,5 MB. Hãy chia bộ tài liệu.');const now=Date.now();let result;if(shared){if(data.version===0)result=await sql(env,'INSERT OR IGNORE INTO app_shared(name,value,version,updated_at) VALUES(?,?,1,?)',[name,serialized,now]);else result=await sql(env,'UPDATE app_shared SET value=?,version=version+1,updated_at=? WHERE name=? AND version=?',[serialized,now,name,data.version]);}else{if(data.version===0)result=await sql(env,'INSERT OR IGNORE INTO app_records(user_id,name,value,version,updated_at) VALUES(?,?,?,1,?)',[u.id,name,serialized,now]);else result=await sql(env,'UPDATE app_records SET value=?,version=version+1,updated_at=? WHERE user_id=? AND name=? AND version=?',[serialized,now,u.id,name,data.version]);}if(!result.changes){const latest=(await sql(env,shared?'SELECT value,version FROM app_shared WHERE name=?':'SELECT value,version FROM app_records WHERE user_id=? AND name=?',shared?[name]:[u.id,name])).rows[0];throw error(409,'Dữ liệu đã được cập nhật từ thiết bị khác.',{latest:latest?{value:JSON.parse(latest.value),version:latest.version}:null});}return {version:data.version+1};}
 async function cryptKey(env){if(!env.AI_ENCRYPTION_KEY)throw error(503,'Chưa cấu hình mã hóa khóa AI.');return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',encoder.encode(env.AI_ENCRYPTION_KEY)),'AES-GCM',false,['encrypt','decrypt']);}
@@ -536,12 +621,15 @@ async function speakingResearch(env,topic){
 }
 function extOrigin(request){const o=request.headers.get('Origin')||'';return /^(chrome-extension|moz-extension):\/\/[a-z0-9-]+$/i.test(o)?o:null;}
 function extCors(request){const o=extOrigin(request);return o?{'Access-Control-Allow-Origin':o,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Headers':'Content-Type,Authorization,X-Elio-Extension,X-Elio-User','Access-Control-Allow-Methods':'GET,PUT,POST,OPTIONS','Vary':'Origin'}:{};}
-async function api(request,env){const url=new URL(request.url),path=url.pathname;const ext=extOrigin(request)&&(request.headers.get('X-Elio-Extension')==='elio-song-ngu'||(request.method==='OPTIONS'&&(request.headers.get('Access-Control-Request-Headers')||'').toLowerCase().includes('x-elio-extension')))&&['/api/ai','/api/state','/api/auth/me','/api/speech/tts','/api/auth/extension-token'].includes(path);if(request.method==='OPTIONS'&&ext)return new Response(null,{status:204,headers:extCors(request)});if(request.method!=='GET'&&request.headers.get('Origin')!==url.origin&&!ext)throw error(403,'Origin không hợp lệ.');if(path==='/api/auth/google/config'&&request.method==='GET')return json({enabled:googleConfigured(env)});await initialize(env);
+async function api(request,env){const url=new URL(request.url),path=url.pathname;const ext=extOrigin(request)&&(request.headers.get('X-Elio-Extension')==='elio-song-ngu'||(request.method==='OPTIONS'&&(request.headers.get('Access-Control-Request-Headers')||'').toLowerCase().includes('x-elio-extension')))&&['/api/ai','/api/state','/api/auth/me','/api/speech/tts','/api/auth/extension-token'].includes(path);if(request.method==='OPTIONS'&&ext)return new Response(null,{status:204,headers:extCors(request)});if(request.method!=='GET'&&request.headers.get('Origin')!==url.origin&&!ext&&!path.startsWith('/api/winner/'))throw error(403,'Origin không hợp lệ.');if(path==='/api/auth/google/config'&&request.method==='GET')return json({enabled:googleConfigured(env)});await initialize(env);
 if(path.startsWith('/api/auth/google/'))return googleAuth(request,env);
 if(path==='/api/auth/register'||path==='/api/auth/login'){if(request.method!=='POST')throw error(405,'Method not allowed');const data=await body(request,2000),email=emailOf(data.email);checkPassword(data.password);await limit(env,'auth:'+await digest((request.headers.get('CF-Connecting-IP')||'unknown')+':'+email),10,15*60000);let u=(await sql(env,'SELECT * FROM app_users WHERE email=?',[email])).rows[0];if(path.endsWith('/register')){if(adminEmails(env).includes(email))throw error(400,'Tài khoản Super Admin đã được tạo sẵn. Hãy đăng nhập bằng mật khẩu đã được chủ website thiết lập.',{code:'ACCOUNT_EXISTS'});if(u)throw error(400,'Email đã có tài khoản. Hãy đăng nhập bằng mật khẩu đã đăng ký.',{code:'ACCOUNT_EXISTS'});u={id:crypto.randomUUID(),email,password_hash:await passwordHash(data.password),role:'user',blocked:0,password_changed:Date.now(),created_at:Date.now()};await sql(env,'INSERT INTO app_users(id,email,password_hash,role,password_changed,created_at) VALUES(?,?,?,?,?,?)',[u.id,u.email,u.password_hash,u.role,u.password_changed,u.created_at]);}else{if(!u||!await passwordMatches(data.password,u.password_hash))throw error(401,'Email hoặc mật khẩu chưa đúng.');if(u.blocked)throw error(403,'Tài khoản đang bị khóa.');}const result=await issueSession(env,u);if(path.endsWith('/register'))await welcomeEmail(env,u);return result;}
 if(path==='/api/auth/logout'&&request.method==='POST'){if(request.headers.get('X-Elio-User')){const u=await session(request,env,true);const expectedUser=request.headers.get('X-Elio-User');if(expectedUser&&expectedUser!==u.id)throw error(409,'Phiên đăng nhập đã chuyển tài khoản. Bản đang làm vẫn được giữ; tải lại trang để tiếp tục đúng tài khoản.',{code:'ACCOUNT_CHANGED'});}const token=(request.headers.get('Cookie')||'').match(/elio_session=([a-f0-9]{64})/)?.[1];if(token)await sql(env,'DELETE FROM app_sessions WHERE token_hash=?',[await digest(token)]);return json({ok:true},200,{'Set-Cookie':'elio_session=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0'});}
 if(path==='/api/auth/extension-code'&&request.method==='POST'){const u=await session(request,env);await limit(env,'ext-code:'+u.id,20,15*60000);const code=random(),expires=Date.now()+5*60000;await sql(env,'INSERT INTO app_config(name,value) VALUES(?,?)',['ext-code:'+await digest(code),JSON.stringify({userId:u.id,expires})]);return json({code,expires});}
 if(path==='/api/auth/extension-token'&&request.method==='POST'){if(!ext)throw error(403,'Chỉ tiện ích Elio Song Ngữ mới đổi được mã kết nối.');const d=await body(request,1000);if(typeof d.code!=='string'||!/^[a-f0-9]{64}$/.test(d.code))throw error(400,'Mã kết nối không hợp lệ.');const name='ext-code:'+await digest(d.code),row=(await sql(env,'SELECT value FROM app_config WHERE name=?',[name])).rows[0];await sql(env,'DELETE FROM app_config WHERE name=?',[name]);if(!row)throw error(401,'Mã kết nối đã dùng hoặc không còn hiệu lực.');const saved=JSON.parse(row.value);if(saved.expires<Date.now())throw error(401,'Mã kết nối đã hết hạn, anh bấm đăng nhập lại nhé.');const u=(await sql(env,'SELECT * FROM app_users WHERE id=?',[saved.userId])).rows[0];if(!u||u.blocked)throw error(403,'Tài khoản không dùng được.');const token=random(),now=Date.now(),expires=now+30*DAY;await sql(env,'INSERT INTO app_sessions(token_hash,user_id,expires,created_at) VALUES(?,?,?,?)',[await digest(token),u.id,expires,now]);return json({token,user:publicUser(u),expires});}
+if(path==='/api/winner/transcribe-queue'&&request.method==='GET'){await winnerAuth(request,env);const rows=(await sql(env,"SELECT * FROM app_transcribe_queue WHERE status IN ('pending','failed') ORDER BY requested_at ASC LIMIT 50")).rows;return json({items:rows.map(queueRow)});}
+if(path==='/api/winner/transcribe-submit'&&request.method==='POST'){await winnerAuth(request,env);return json(await winnerSubmit(env,await body(request,3000000)));}
+if(path==='/api/winner/transcribe-fail'&&request.method==='POST'){await winnerAuth(request,env);const d=await body(request,2000);if(!/^[A-Za-z0-9_-]{11}$/.test(d.youtubeId||''))throw error(400,'Mã video không hợp lệ.');await sql(env,"UPDATE app_transcribe_queue SET status='failed',note=?,updated_at=? WHERE youtube_id=? AND status='pending'",[String(d.note||'Chưa chép được').slice(0,300),Date.now(),d.youtubeId]);return json({ok:true});}
 const u=await session(request,env,path==='/api/auth/me'||path==='/api/auth/password');
 const expectedUser=request.headers.get('X-Elio-User');if(expectedUser&&expectedUser!==u.id)throw error(409,'Phiên đăng nhập đã chuyển tài khoản. Bản đang làm vẫn được giữ; tải lại trang để tiếp tục đúng tài khoản.',{code:'ACCOUNT_CHANGED'});
 if(path==='/api/admin/mail-sender'){admin(u);if(request.method==='DELETE'){await sql(env,"DELETE FROM app_mail_sender WHERE id='gmail'");return json({ok:true});}if(request.method!=='GET')throw error(405,'Method not allowed');const row=(await sql(env,"SELECT updated_at FROM app_mail_sender WHERE id='gmail'")).rows[0];return json({enabled:googleConfigured(env),connected:!!row,email:senderEmail(env),dailyLimit:100,monthlyLimit:3000});}
@@ -555,6 +643,8 @@ if(path==='/api/shared'&&request.method==='PUT')return json(await saveRecord(env
 if(path==='/api/speech/tts'&&request.method==='POST')return json(await generateSpeech(env,u,await body(request,12000)));
 if(path==='/api/listening/metadata'&&request.method==='POST'){const d=await body(request,500);await limit(env,'youtube-title:'+u.id,30,60000);return json(await youtubeMetadata(d.id));}
 if(path==='/api/listening/captions'&&request.method==='POST'){const d=await body(request,500);await limit(env,'captions:'+u.id,20,60000);return json(await publicGermanCaptions(env,d.id));}
+if(path==='/api/listening/transcribe-request'&&request.method==='POST'){const d=await body(request,2000);await limit(env,'transcribe-request:'+u.id,30,60000);return json(await transcribeRequest(env,u,d));}
+if(path==='/api/listening/transcribe-request'&&request.method==='GET')return json(await transcribeStatus(env,u,url.searchParams.get('youtubeId')||''));
 if(path==='/api/admin/listening/reset-legacy'&&request.method==='POST'){
  admin(u);await body(request,1000);const backupId='listening-archive:'+crypto.randomUUID();
  await sql(env,`INSERT INTO app_config(name,value) SELECT ?,json_object('createdAt',?,'private',json((SELECT COALESCE(json_group_array(json_object('user_id',user_id,'name',name,'value',value,'version',version,'updated_at',updated_at)),'[]') FROM app_records WHERE name IN ('listening','listeningLibrary'))),'shared',json((SELECT COALESCE(json_group_array(json_object('name',name,'value',value,'version',version,'updated_at',updated_at)),'[]') FROM app_shared WHERE name='listeningLibrary')))`,[backupId,Date.now()]);
