@@ -190,122 +190,6 @@ async function winnerSubmit(env,data){
   }
   return {ok:true,youtubeId,count:cues.length,language,results};
 }
-/* Xóa sạch dữ liệu nghe/Bộ từ theo yêu cầu chủ tài khoản (Winner, khóa hàng đợi).
-   Endpoint tạm thời: gỡ bỏ sau khi chạy xong. */
-const WIPE_OWN_KEYS=['listeningV2','vocab','srs','vocabSession'];
-const WIPE_SHARED_KEYS=['listeningLibraryV2','vocab'];
-async function wipeSnapshot(env,email,ownKeys=[...WIPE_OWN_KEYS,'materials','listening','listeningLibrary'],sharedKeys=[...WIPE_SHARED_KEYS,'materials','listeningLibrary']){
-  const u=(await sql(env,'SELECT id,email,role FROM app_users WHERE email=?',[email])).rows[0];
-  if(!u)throw error(404,'Không tìm thấy tài khoản.');
-  const own={},shared={};
-  for(const name of ownKeys){
-    const r=(await sql(env,'SELECT value,version FROM app_records WHERE user_id=? AND name=?',[u.id,name])).rows[0];
-    if(r)own[name]={value:JSON.parse(r.value),version:r.version};
-  }
-  for(const name of sharedKeys){
-    const r=(await sql(env,'SELECT value,version FROM app_shared WHERE name=?',[name])).rows[0];
-    if(r)shared[name]={value:JSON.parse(r.value),version:r.version};
-  }
-  const queue=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE user_id=?',[u.id])).rows;
-  return {user:u,own,shared,queue};
-}
-function wipeCounts(snap){
-  const arr=v=>Array.isArray(v)?v:[];
-  const mine=snap.own.listeningV2?.value||{};
-  const sharedLib=arr(snap.shared.listeningLibraryV2?.value);
-  return {
-    sharedVideos:sharedLib.filter(x=>x&&x.kind==='video').length,
-    sharedCollections:sharedLib.filter(x=>x&&x.kind==='collection').length,
-    ownVideos:arr(mine.videos).length,
-    ownCollections:arr(mine.collections).length,
-    dictionary:Object.keys(mine.dictionary||{}).length,
-    cards:arr(mine.cards).length,
-    progress:Object.keys(mine.progress||{}).length,
-    exp:Number(mine.prefs?.exp||0),
-    sharedVocab:arr(snap.shared.vocab?.value).length,
-    ownVocab:arr(snap.own.vocab?.value).length,
-    srs:Object.keys(snap.own.srs?.value||{}).length,
-    queue:snap.queue.length,
-  };
-}
-async function winnerListeningWipe(env,data){
-  const action=String(data.action||'');
-  if(action==='inventory'){
-    const users=(await sql(env,'SELECT id,email,role,created_at FROM app_users ORDER BY created_at ASC')).rows;
-    const recs=(await sql(env,"SELECT user_id,name,length(value) AS bytes FROM app_records WHERE name IN ('listeningV2','vocab','srs')")).rows;
-    const shared=(await sql(env,"SELECT name,length(value) AS bytes FROM app_shared WHERE name IN ('listeningLibraryV2','vocab','materials')")).rows;
-    const queue=(await sql(env,'SELECT user_id,count(*) AS n FROM app_transcribe_queue GROUP BY user_id')).rows;
-    return {users:users.map(u=>({email:u.email,role:u.role,
-      records:Object.fromEntries(recs.filter(r=>r.user_id===u.id).map(r=>[r.name,r.bytes])),
-      queue:queue.find(q=>q.user_id===u.id)?.n||0})),
-      shared:Object.fromEntries(shared.map(r=>[r.name,r.bytes]))};
-  }
-  const email=emailOf(data.email);
-  if(action==='export'){
-    const part=String(data.part||'all');
-    const snap=await wipeSnapshot(env,email,
-      part==='shared'?[]:part==='materials'?['materials']:WIPE_OWN_KEYS,
-      part==='own'?[]:part==='materials'?['materials']:WIPE_SHARED_KEYS);
-    const base={exportedAt:new Date().toISOString(),email,part,counts:wipeCounts(snap)};
-    if(part==='counts')return base;
-    if(part==='own'){const {materials,...own}=snap.own;return {...base,own,queue:snap.queue};}
-    if(part==='shared'){const {materials,...shared}=snap.shared;return {...base,shared};}
-    if(part==='materials')return {...base,ownMaterials:snap.own.materials||null,sharedMaterials:snap.shared.materials||null};
-    return {...base,own:snap.own,shared:snap.shared,queue:snap.queue};
-  }
-  if(action==='delete-test-user'){
-    if(email!=='elio-nghe-test-20261225@example.com')throw error(400,'Chỉ xóa đúng tài khoản test.');
-    const u=(await sql(env,'SELECT id FROM app_users WHERE email=?',[email])).rows[0];
-    if(!u)return {ok:true,deleted:0};
-    await sql(env,'DELETE FROM app_transcribe_queue WHERE user_id=?',[u.id]);
-    const r=await sql(env,'DELETE FROM app_users WHERE id=? AND email=?',[u.id,email]);
-    return {ok:true,deleted:r.changes||0};
-  }
-  if(!['wipe','wipe-own'].includes(action)||data.confirm!=='XOA-SACH')throw error(400,'Thiếu xác nhận xóa.');
-  const ownOnly=action==='wipe-own';
-  const snap=await wipeSnapshot(env,email);
-  if(!ownOnly&&snap.user.role!=='super_admin')throw error(403,'Chỉ xóa kho dùng chung cho tài khoản quản trị chính.');
-  const before=wipeCounts(snap),now=Date.now();
-  const mine=snap.own.listeningV2?.value||{};
-  const sharedLib=Array.isArray(snap.shared.listeningLibraryV2?.value)?snap.shared.listeningLibraryV2.value:[];
-  const deletedVideoIds=[...new Set([...(mine.prefs?.deletedVideoIds||[]),
-    ...(Array.isArray(mine.videos)?mine.videos:[]).map(v=>v&&v.id).filter(Boolean),
-    ...sharedLib.filter(x=>x&&x.kind==='video').map(x=>x.id).filter(Boolean)])];
-  const deletedCardKeys=[...new Set([...(mine.prefs?.deletedCardKeys||[]),
-    ...(Array.isArray(mine.cards)?mine.cards:[]).map(c=>c&&c.key).filter(Boolean)])];
-  const deletedWordKeys=[...new Set([...(mine.prefs?.deletedWordKeys||[]),
-    ...Object.keys(mine.dictionary||{})])];
-  const emptyMine={videos:[],collections:[],progress:{},dictionary:{},cards:[],
-    prefs:{...(mine.prefs||{}),exp:0,activityByDay:{},hiddenVideoIds:[],
-      deletedVideoIds,deletedCardKeys,deletedWordKeys,wipedAt:now}};
-  delete emptyMine.prefs.lastVideoId;delete emptyMine.prefs.continueVideoId;
-  const putOwn=async(name,value)=>{
-    const cur=(await sql(env,'SELECT version FROM app_records WHERE user_id=? AND name=?',[snap.user.id,name])).rows[0];
-    if(cur)await sql(env,'UPDATE app_records SET value=?,version=version+1,updated_at=? WHERE user_id=? AND name=?',[JSON.stringify(value),now,snap.user.id,name]);
-    else await sql(env,'INSERT INTO app_records(user_id,name,value,version,updated_at) VALUES(?,?,?,?,?)',[snap.user.id,name,JSON.stringify(value),1,now]);
-  };
-  const putShared=async(name,value)=>{
-    const cur=(await sql(env,'SELECT version FROM app_shared WHERE name=?',[name])).rows[0];
-    if(cur)await sql(env,'UPDATE app_shared SET value=?,version=version+1,updated_at=? WHERE name=?',[JSON.stringify(value),now,name]);
-    else await sql(env,'INSERT INTO app_shared(name,value,version,updated_at) VALUES(?,?,1,?)',[name,JSON.stringify(value),now]);
-  };
-  await putOwn('listeningV2',emptyMine);
-  await putOwn('vocab',[]);await putOwn('srs',{});await putOwn('vocabSession',null);
-  await sql(env,"DELETE FROM app_records WHERE user_id=? AND name IN ('listening','listeningLibrary')",[snap.user.id]);
-  if(!ownOnly){await putShared('listeningLibraryV2',[]);await putShared('vocab',[]);}
-  if(!ownOnly)await sql(env,"DELETE FROM app_shared WHERE name='listeningLibrary'");
-  // Bộ từ trong materials: bỏ các bộ type vocabulary, giữ tài liệu khác.
-  for(const scope of ['own','shared']){
-    const rec=snap[scope].materials;
-    if(rec&&Array.isArray(rec.value)){
-      const kept=rec.value.filter(x=>!(x&&x.type==='vocabulary'));
-      if(scope==='own')await putOwn('materials',kept);else if(!ownOnly)await putShared('materials',kept);
-    }
-  }
-  await sql(env,'DELETE FROM app_transcribe_queue WHERE user_id=?',[snap.user.id]);
-  const after=wipeCounts(await wipeSnapshot(env,email));
-  return {ok:true,email,before,after,wipedAt:now};
-}
 async function saveRecord(env,u,data,shared=false){if(['listening','listeningLibrary'].includes(data.name)&&(await sql(env,"SELECT name FROM app_config WHERE name='listeningLegacyDisabled'")).rows.length)throw error(410,'Phần nghe cũ đã được đặt lại. Tải lại web để dùng phần nghe mới.');const name=String(data.name);if(['listeningLibrary','listeningLibraryV2'].includes(name))admin(u);if(!DATA_KEYS.has(name))throw error(400,'Không hỗ trợ loại dữ liệu này.');if(shared){admin(u);if(!SHARED_KEYS.has(name))throw error(400,'Invalid shared data.');}if(data.value===undefined||!Number.isInteger(data.version)||data.version<0)throw error(400,'Missing version or data.');if(SHARED_KEYS.has(name)&&!Array.isArray(data.value))throw error(400,'Expected array.');let value=data.value;if(shared&&name==='listeningLibraryV2'){const old=(await sql(env,'SELECT value FROM app_shared WHERE name=?',[name])).rows[0];if(old)value=preserveListeningCategories(value,JSON.parse(old.value));}if(!shared&&SHARED_KEYS.has(name)){const common=(await sql(env,'SELECT value FROM app_shared WHERE name=?',[name])).rows[0];const ids=new Set((common?JSON.parse(common.value):[]).map(x=>x.id).filter(Boolean));value=value.filter(x=>!x.id||!ids.has(x.id));}const serialized=JSON.stringify(value);const limit=['vocab','materials','listening','listeningLibrary','listeningV2','listeningLibraryV2'].includes(name)?VOCAB_LIMIT:RECORD_LIMIT;if(encoder.encode(serialized).length>limit)throw error(413,['vocab','materials','listening','listeningLibrary','listeningV2','listeningLibraryV2'].includes(name)?'Kho tài liệu hoặc từ vựng vượt 12 MB. Hãy chia nhỏ kho.':'Một mục dữ liệu vượt 1,5 MB. Hãy chia bộ tài liệu.');const now=Date.now();let result;if(shared){if(data.version===0)result=await sql(env,'INSERT OR IGNORE INTO app_shared(name,value,version,updated_at) VALUES(?,?,1,?)',[name,serialized,now]);else result=await sql(env,'UPDATE app_shared SET value=?,version=version+1,updated_at=? WHERE name=? AND version=?',[serialized,now,name,data.version]);}else{if(data.version===0)result=await sql(env,'INSERT OR IGNORE INTO app_records(user_id,name,value,version,updated_at) VALUES(?,?,?,1,?)',[u.id,name,serialized,now]);else result=await sql(env,'UPDATE app_records SET value=?,version=version+1,updated_at=? WHERE user_id=? AND name=? AND version=?',[serialized,now,u.id,name,data.version]);}if(!result.changes){const latest=(await sql(env,shared?'SELECT value,version FROM app_shared WHERE name=?':'SELECT value,version FROM app_records WHERE user_id=? AND name=?',shared?[name]:[u.id,name])).rows[0];throw error(409,'Dữ liệu đã được cập nhật từ thiết bị khác.',{latest:latest?{value:JSON.parse(latest.value),version:latest.version}:null});}return {version:data.version+1};}
 async function cryptKey(env){if(!env.AI_ENCRYPTION_KEY)throw error(503,'Chưa cấu hình mã hóa khóa AI.');return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',encoder.encode(env.AI_ENCRYPTION_KEY)),'AES-GCM',false,['encrypt','decrypt']);}
 async function encrypt(env,text){const iv=crypto.getRandomValues(new Uint8Array(12)),out=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await cryptKey(env),encoder.encode(text)));return hex(iv)+':'+hex(out);}
@@ -820,7 +704,6 @@ if(path==='/api/winner/transcribe-queue'&&request.method==='GET'){await winnerAu
 if(path==='/api/winner/transcribe-progress'&&request.method==='POST'){await winnerAuth(request,env);const d=await body(request,2000);if(!/^[A-Za-z0-9_-]{11}$/.test(d.youtubeId||''))throw error(400,'Mã video không hợp lệ.');const stage=['queued','downloading','transcribing','submitting'].includes(d.stage)?d.stage:'transcribing';const progress=Math.max(0,Math.min(100,Math.round(Number(d.progress)||0)));const r=await sql(env,"UPDATE app_transcribe_queue SET progress=?,stage=?,updated_at=? WHERE youtube_id=? AND status='pending'",[progress,stage,Date.now(),d.youtubeId]);return json({ok:true,updated:r.changes||0,progress,stage});}
 if(path==='/api/winner/transcribe-submit'&&request.method==='POST'){await winnerAuth(request,env);return json(await winnerSubmit(env,await body(request,3000000)));}
 if(path==='/api/winner/transcribe-fail'&&request.method==='POST'){await winnerAuth(request,env);const d=await body(request,2000);if(!/^[A-Za-z0-9_-]{11}$/.test(d.youtubeId||''))throw error(400,'Mã video không hợp lệ.');await sql(env,"UPDATE app_transcribe_queue SET status='failed',stage='failed',note=?,updated_at=? WHERE youtube_id=? AND status='pending'",[String(d.note||'Chưa chép được').slice(0,300),Date.now(),d.youtubeId]);return json({ok:true});}
-if(path==='/api/winner/listening-wipe'&&request.method==='POST'){await winnerAuth(request,env);return json(await winnerListeningWipe(env,await body(request,2000)));}
 const u=await session(request,env,path==='/api/auth/me'||path==='/api/auth/password');
 const expectedUser=request.headers.get('X-Elio-User');if(expectedUser&&expectedUser!==u.id)throw error(409,'Phiên đăng nhập đã chuyển tài khoản. Bản đang làm vẫn được giữ; tải lại trang để tiếp tục đúng tài khoản.',{code:'ACCOUNT_CHANGED'});
 if(path==='/api/admin/mail-sender'){admin(u);if(request.method==='DELETE'){await sql(env,"DELETE FROM app_mail_sender WHERE id='gmail'");return json({ok:true});}if(request.method!=='GET')throw error(405,'Method not allowed');const row=(await sql(env,"SELECT updated_at FROM app_mail_sender WHERE id='gmail'")).rows[0];return json({enabled:googleConfigured(env),connected:!!row,email:senderEmail(env),dailyLimit:100,monthlyLimit:3000});}
