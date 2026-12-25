@@ -37,7 +37,7 @@ function cell(v){if(v===null)return {type:'null'};if(typeof v==='number')return 
 async function sql(env,query,args=[]){if(env.TEST_DB)return env.TEST_DB(query,args);if(!env.TURSO_DATABASE_URL||!env.TURSO_AUTH_TOKEN)throw error(503,'Database chưa được kết nối.');const base=env.TURSO_DATABASE_URL.replace(/^libsql:/,'https:');const res=await fetch(base+'/v2/pipeline',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.TURSO_AUTH_TOKEN},body:JSON.stringify({requests:[{type:'execute',stmt:{sql:query,args:args.map(cell),want_rows:true}},{type:'close'}]})});if(!res.ok)throw error(503,'Không kết nối được database.');const data=await res.json(),result=data.results?.[0];if(result?.type==='error')throw error(500,'Database operation failed.');const r=result?.response?.result;if(!r)throw error(503,'Invalid database response.');return {rows:(r.rows||[]).map(row=>Object.fromEntries(r.cols.map((c,i)=>[c.name,row[i].type==='null'?null:['integer','float'].includes(row[i].type)?Number(row[i].value):row[i].value]))),changes:Number(r.affected_row_count||0)};}
 // Ordered statements share one Turso round trip during cold initialization.
 async function migrateTranscribeQueue(env){
- for(const q of ["ALTER TABLE app_transcribe_queue ADD COLUMN progress INTEGER NOT NULL DEFAULT 0","ALTER TABLE app_transcribe_queue ADD COLUMN stage TEXT NOT NULL DEFAULT ''"]){
+ for(const q of ["ALTER TABLE app_transcribe_queue ADD COLUMN progress INTEGER NOT NULL DEFAULT 0","ALTER TABLE app_transcribe_queue ADD COLUMN stage TEXT NOT NULL DEFAULT ''","ALTER TABLE app_transcribe_queue ADD COLUMN language TEXT NOT NULL DEFAULT ''"]){
   try{await sql(env,q);}catch(e){/* cột đã có từ lần chạy trước */}
  }
 }
@@ -113,19 +113,20 @@ async function winnerAuth(request,env){
   const token=(request.headers.get('Authorization')||'').match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
   if(!token||await digest(token)!==(env.WINNER_QUEUE_HASH||WINNER_QUEUE_HASH))throw error(401,'Khóa hàng đợi không hợp lệ.');
 }
-function queueRow(r){return r?{id:r.id,youtubeId:r.youtube_id,videoId:r.video_id||null,title:r.title,url:r.url,status:r.status,requestedAt:r.requested_at,updatedAt:r.updated_at,note:r.note||'',progress:Math.max(0,Math.min(100,Number(r.progress)||0)),stage:r.stage||''}:null;}
+function queueRow(r){return r?{id:r.id,youtubeId:r.youtube_id,videoId:r.video_id||null,title:r.title,url:r.url,status:r.status,requestedAt:r.requested_at,updatedAt:r.updated_at,note:r.note||'',progress:Math.max(0,Math.min(100,Number(r.progress)||0)),stage:r.stage||'',language:r.language||''}:null;}
 async function transcribeRequest(env,u,data){
   const youtubeId=String(data.youtubeId||'');
   if(!/^[A-Za-z0-9_-]{11}$/.test(youtubeId))throw error(400,'Mã video không hợp lệ.');
   const title=String(data.title||'').slice(0,300),url='https://www.youtube.com/watch?v='+youtubeId;
   const videoId=typeof data.videoId==='string'?data.videoId.slice(0,200):null;
+ const language=normalizeCaptionLanguage(data.language)||'';
   const now=Date.now();
   const existing=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE user_id=? AND youtube_id=?',[u.id,youtubeId])).rows[0];
   if(existing){
-    if(existing.status==='failed')await sql(env,"UPDATE app_transcribe_queue SET status='pending',note='',progress=0,stage='queued',video_id=COALESCE(?,video_id),title=?,requested_at=?,updated_at=? WHERE id=?",[videoId,title,now,now,existing.id]);
-    else await sql(env,'UPDATE app_transcribe_queue SET video_id=COALESCE(?,video_id),title=?,updated_at=? WHERE id=?',[videoId,title,now,existing.id]);
+    if(existing.status==='failed')await sql(env,"UPDATE app_transcribe_queue SET status='pending',note='',progress=0,stage='queued',video_id=COALESCE(?,video_id),title=?,language=?,requested_at=?,updated_at=? WHERE id=?",[videoId,title,language,now,now,existing.id]);
+    else await sql(env,'UPDATE app_transcribe_queue SET video_id=COALESCE(?,video_id),title=?,language=?,updated_at=? WHERE id=?',[videoId,title,language,now,existing.id]);
   }else{
-    await sql(env,"INSERT INTO app_transcribe_queue(id,user_id,youtube_id,video_id,title,url,status,requested_at,updated_at,progress,stage) VALUES(?,?,?,?,?,?,?,?,?,0,'queued')",[crypto.randomUUID(),u.id,youtubeId,videoId,title,url,'pending',now,now]);
+    await sql(env,"INSERT INTO app_transcribe_queue(id,user_id,youtube_id,video_id,title,url,status,requested_at,updated_at,progress,stage,language) VALUES(?,?,?,?,?,?,?,?,?,0,'queued',?)",[crypto.randomUUID(),u.id,youtubeId,videoId,title,url,'pending',now,now,language]);
   }
   const row=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE user_id=? AND youtube_id=?',[u.id,youtubeId])).rows[0];
   return {request:queueRow(row)};
@@ -151,7 +152,7 @@ function cleanWinnerCues(cues){
 /* Đẩy cues vào listeningV2 của một người dùng: chỉ ghi khi video chưa có
    phụ đề (hoặc bản cũ cũng do Winner chép), giữ nguyên mọi dữ liệu khác,
    kiểm tra version và thử lại khi xung đột đồng bộ. */
-async function applyWinnerCues(env,userId,youtubeId,cues){
+async function applyWinnerCues(env,userId,youtubeId,cues,language){
   for(let attempt=0;attempt<5;attempt++){
     const rec=(await sql(env,"SELECT value,version FROM app_records WHERE user_id=? AND name='listeningV2'",[userId])).rows[0];
     if(!rec)return {applied:false,reason:'no-library'};
@@ -160,7 +161,7 @@ async function applyWinnerCues(env,userId,youtubeId,cues){
     const video=videos.find(v=>v&&v.youtubeId===youtubeId);
     if(!video)return {applied:false,reason:'video-not-in-library'};
     if(video.cues&&video.cues.length&&video.transcriptSource!=='winner')return {applied:false,reason:'already-has-cues',count:video.cues.length};
-    video.cues=cues;video.transcriptSource='winner';
+    video.cues=cues;video.transcriptSource='winner';if(language)video.language=language;video.captionUpdatedAt=Date.now();
     const result=await sql(env,"UPDATE app_records SET value=?,version=version+1,updated_at=? WHERE user_id=? AND name='listeningV2' AND version=?",[JSON.stringify(mine),Date.now(),userId,rec.version]);
     if(result.changes)return {applied:true,count:cues.length,videoId:video.id};
   }
@@ -169,11 +170,11 @@ async function applyWinnerCues(env,userId,youtubeId,cues){
 async function winnerSubmit(env,data){
   const youtubeId=String(data.youtubeId||'');
   if(!/^[A-Za-z0-9_-]{11}$/.test(youtubeId))throw error(400,'Mã video không hợp lệ.');
-  const cues=cleanWinnerCues(data.cues);
+  const cues=cleanWinnerCues(data.cues);const language=normalizeCaptionLanguage(data.language);
   const rows=(await sql(env,'SELECT * FROM app_transcribe_queue WHERE youtube_id=?',[youtubeId])).rows;
   const results=[];
   for(const row of rows){
-    const r=await applyWinnerCues(env,row.user_id,youtubeId,cues);
+    const r=await applyWinnerCues(env,row.user_id,youtubeId,cues,language);
     results.push({requestId:row.id,...r});
     if(r.applied||r.reason==='already-has-cues')
       await sql(env,"UPDATE app_transcribe_queue SET status='done',progress=100,stage='done',note=?,updated_at=? WHERE id=?",[r.applied?('Đã chép '+r.count+' câu'):'Video đã có phụ đề',Date.now(),row.id]);
@@ -183,11 +184,11 @@ async function winnerSubmit(env,data){
        mà chưa có phụ đề, để phụ đề hiện ngay khi anh mở lại. */
     const libs=(await sql(env,"SELECT user_id FROM app_records WHERE name='listeningV2' AND value LIKE ?",['%'+youtubeId+'%'])).rows;
     for(const lib of libs){
-      const r=await applyWinnerCues(env,lib.user_id,youtubeId,cues);
+      const r=await applyWinnerCues(env,lib.user_id,youtubeId,cues,language);
       results.push({requestId:null,...r});
     }
   }
-  return {ok:true,youtubeId,count:cues.length,results};
+  return {ok:true,youtubeId,count:cues.length,language,results};
 }
 async function saveRecord(env,u,data,shared=false){if(['listening','listeningLibrary'].includes(data.name)&&(await sql(env,"SELECT name FROM app_config WHERE name='listeningLegacyDisabled'")).rows.length)throw error(410,'Phần nghe cũ đã được đặt lại. Tải lại web để dùng phần nghe mới.');const name=String(data.name);if(['listeningLibrary','listeningLibraryV2'].includes(name))admin(u);if(!DATA_KEYS.has(name))throw error(400,'Không hỗ trợ loại dữ liệu này.');if(shared){admin(u);if(!SHARED_KEYS.has(name))throw error(400,'Invalid shared data.');}if(data.value===undefined||!Number.isInteger(data.version)||data.version<0)throw error(400,'Missing version or data.');if(SHARED_KEYS.has(name)&&!Array.isArray(data.value))throw error(400,'Expected array.');let value=data.value;if(shared&&name==='listeningLibraryV2'){const old=(await sql(env,'SELECT value FROM app_shared WHERE name=?',[name])).rows[0];if(old)value=preserveListeningCategories(value,JSON.parse(old.value));}if(!shared&&SHARED_KEYS.has(name)){const common=(await sql(env,'SELECT value FROM app_shared WHERE name=?',[name])).rows[0];const ids=new Set((common?JSON.parse(common.value):[]).map(x=>x.id).filter(Boolean));value=value.filter(x=>!x.id||!ids.has(x.id));}const serialized=JSON.stringify(value);const limit=['vocab','materials','listening','listeningLibrary','listeningV2','listeningLibraryV2'].includes(name)?VOCAB_LIMIT:RECORD_LIMIT;if(encoder.encode(serialized).length>limit)throw error(413,['vocab','materials','listening','listeningLibrary','listeningV2','listeningLibraryV2'].includes(name)?'Kho tài liệu hoặc từ vựng vượt 12 MB. Hãy chia nhỏ kho.':'Một mục dữ liệu vượt 1,5 MB. Hãy chia bộ tài liệu.');const now=Date.now();let result;if(shared){if(data.version===0)result=await sql(env,'INSERT OR IGNORE INTO app_shared(name,value,version,updated_at) VALUES(?,?,1,?)',[name,serialized,now]);else result=await sql(env,'UPDATE app_shared SET value=?,version=version+1,updated_at=? WHERE name=? AND version=?',[serialized,now,name,data.version]);}else{if(data.version===0)result=await sql(env,'INSERT OR IGNORE INTO app_records(user_id,name,value,version,updated_at) VALUES(?,?,?,1,?)',[u.id,name,serialized,now]);else result=await sql(env,'UPDATE app_records SET value=?,version=version+1,updated_at=? WHERE user_id=? AND name=? AND version=?',[serialized,now,u.id,name,data.version]);}if(!result.changes){const latest=(await sql(env,shared?'SELECT value,version FROM app_shared WHERE name=?':'SELECT value,version FROM app_records WHERE user_id=? AND name=?',shared?[name]:[u.id,name])).rows[0];throw error(409,'Dữ liệu đã được cập nhật từ thiết bị khác.',{latest:latest?{value:JSON.parse(latest.value),version:latest.version}:null});}return {version:data.version+1};}
 async function cryptKey(env){if(!env.AI_ENCRYPTION_KEY)throw error(503,'Chưa cấu hình mã hóa khóa AI.');return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',encoder.encode(env.AI_ENCRYPTION_KEY)),'AES-GCM',false,['encrypt','decrypt']);}
@@ -406,12 +407,65 @@ function youtubeCaptionPage(html,id){
  return {code:player?'CAPTIONS_TRACKS_MISSING':'CAPTIONS_PAGE_FORMAT',reason:player?'Dữ liệu video YouTube không chứa danh sách CC có thể tải. CC trong trình phát vẫn có thể hoạt động.':'Không nhận diện được dữ liệu video trong trang YouTube trả về. Chưa thể kết luận video không có CC.'};
 }
 const transcriptServiceCache=new Map();let transcriptServiceWaitUntil=0,transcriptServiceFailure=null;
-async function serviceGermanCaptions(env,id){
- const cached=transcriptServiceCache.get(id);if(cached&&cached.until>Date.now())return cached.value;
+/* Phụ đề mọi ngôn ngữ: chuẩn hoá mã, liệt kê track gốc (không lấy bản dịch
+   tự động tlang của YouTube), chọn mặc định giữ hành vi cũ cho video Đức. */
+function normalizeCaptionLanguage(value){
+ if(value===undefined||value===null||value==='')return null;
+ const lang=String(value).trim();
+ if(!/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/.test(lang))throw error(400,'Mã ngôn ngữ phụ đề không hợp lệ.');
+ return lang.replace(/_/g,'-');
+}
+const captionBase=lang=>String(lang||'').toLowerCase().split('-')[0];
+const sameCaptionLanguage=(a,b)=>!!a&&!!b&&(String(a).toLowerCase()===String(b).toLowerCase()||captionBase(a)===captionBase(b));
+function captionTrackName(track){
+ const name=track?.name;
+ if(typeof name?.simpleText==='string'&&name.simpleText.trim())return name.simpleText.trim().slice(0,80);
+ if(Array.isArray(name?.runs))return name.runs.map(r=>r?.text||'').join('').trim().slice(0,80);
+ return '';
+}
+function usableCaptionTracks(tracks){
+ const seen=new Set(),out=[];
+ for(const track of Array.isArray(tracks)?tracks:[]){
+  const languageCode=typeof track?.languageCode==='string'?track.languageCode.trim():'';
+  if(!/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/.test(languageCode))continue;
+  let url;try{url=new URL(track.baseUrl);}catch{continue;}
+  /* tlang = bản dịch tự động của YouTube, không phải phụ đề gốc. */
+  if(url.searchParams.has('tlang'))continue;
+  const kind=track.kind==='asr'?'asr':'manual';
+  const key=languageCode.toLowerCase()+':'+kind;
+  if(seen.has(key))continue;seen.add(key);
+  out.push({...track,languageCode,kind});
+ }
+ return out;
+}
+function captionTrackInfo(tracks){
+ return usableCaptionTracks(tracks).map(t=>({languageCode:t.languageCode,kind:t.kind,name:captionTrackName(t)}));
+}
+function orderCaptionCandidates(tracks,requested){
+ const usable=usableCaptionTracks(tracks);
+ const manual=usable.filter(t=>t.kind!=='asr'),asr=usable.filter(t=>t.kind==='asr');
+ const ordered=[],push=list=>{for(const t of list)if(!ordered.includes(t))ordered.push(t);};
+ if(requested){
+  push(manual.filter(t=>String(t.languageCode).toLowerCase()===requested.toLowerCase()));
+  push(manual.filter(t=>sameCaptionLanguage(t.languageCode,requested)));
+  push(asr.filter(t=>sameCaptionLanguage(t.languageCode,requested)));
+  return ordered;
+ }
+ push(manual.filter(t=>captionBase(t.languageCode)==='de'));
+ const originalBase=asr.length?captionBase(asr[0].languageCode):null;
+ if(originalBase)push(manual.filter(t=>captionBase(t.languageCode)===originalBase));
+ push(manual);
+ push(asr.filter(t=>captionBase(t.languageCode)==='de'));
+ push(asr);
+ return ordered;
+}
+async function serviceCaptions(env,id,language){
+ const lang=language||'de',cacheKey=id+':'+lang.toLowerCase();
+ const cached=transcriptServiceCache.get(cacheKey);if(cached&&cached.until>Date.now())return cached.value;
  if(transcriptServiceWaitUntil>Date.now())return transcriptServiceFailure;
  try{
   const configured=(await sql(env,"SELECT value FROM app_config WHERE name='transcriptSecret'")).rows[0];const key=configured?await decrypt(env,configured.value):env.TRANSCRIPT_API_KEY;
-  const response=await fetch('https://api.freetranscriptapi.com/v1/transcript?'+new URLSearchParams({video_url:id,lang:'de'}),{headers:key?{Authorization:'Bearer '+key}:{},redirect:'manual',signal:AbortSignal.timeout(45000)});
+  const response=await fetch('https://api.freetranscriptapi.com/v1/transcript?'+new URLSearchParams({video_url:id,lang}),{headers:key?{Authorization:'Bearer '+key}:{},redirect:'manual',signal:AbortSignal.timeout(45000)});
   if([401,402,404,429].includes(response.status)){
    let detail;try{detail=await response.json();}catch{}
    const code=detail?.error?.code;
@@ -423,47 +477,61 @@ async function serviceGermanCaptions(env,id){
    return transcriptServiceFailure={available:false,code:'CAPTIONS_SERVICE_'+response.status,reason:reasons[code]||'FreeTranscriptAPI từ chối yêu cầu (HTTP '+response.status+'); chưa xác định được loại hạn mức.',retryable:response.status===429,retryAfter:Math.ceil((transcriptServiceWaitUntil-Date.now())/1000),cues:[]};
   }
   if(!response.ok)return null;const raw=await response.text();if(raw.length>3000000)return null;const data=JSON.parse(raw);
-  if(!/^de(?:[-_]|$)/i.test(data.language||'')||!Array.isArray(data.transcript)||!data.transcript.length||data.transcript.length>10000)return null;
+  if(!sameCaptionLanguage(data.language,lang)||!Array.isArray(data.transcript)||!data.transcript.length||data.transcript.length>10000)return null;
   if(!data.transcript.every(c=>typeof c?.text==='string'&&c.text.trim()&&c.text.length<=1500&&Number.isFinite(c.start)&&c.start>=0&&Number.isFinite(c.duration)&&c.duration>0))return null;
   const cues=data.transcript.map(c=>({start:c.start,end:c.start+c.duration,text:c.text.trim()})).sort((a,b)=>a.start-b.start);
-  const value={available:true,source:'youtube',via:'freetranscriptapi',language:data.language,cues};
-  if(transcriptServiceCache.size>=30)transcriptServiceCache.delete(transcriptServiceCache.keys().next().value);transcriptServiceCache.set(id,{until:Date.now()+3600000,value});return value;
+  const value={available:true,source:'youtube',via:'freetranscriptapi',language:data.language,cues,tracks:[{languageCode:data.language,kind:'manual',name:''}]};
+  if(transcriptServiceCache.size>=30)transcriptServiceCache.delete(transcriptServiceCache.keys().next().value);transcriptServiceCache.set(cacheKey,{until:Date.now()+3600000,value});return value;
  }catch{return null;}
 }
-async function publicGermanCaptions(env,id){
+async function publicCaptions(env,id,languageValue){
  if(!/^[A-Za-z0-9_-]{11}$/.test(id||''))throw error(400,'Mã video không hợp lệ.');
- const name='listening-transcript:v1:de:'+id;
+ const language=normalizeCaptionLanguage(languageValue);
+ const name='listening-transcript:v2:'+(language?language.toLowerCase():'auto')+':'+id;
  // Successful public captions survive serverless cold starts and are shared by
  // signed-in learners. Failed lookups never replace a usable transcript.
- try{const row=(await sql(env,'SELECT value FROM app_config WHERE name=?',[name])).rows[0];if(row){const saved=JSON.parse(row.value);if(saved.savedAt>Date.now()-30*DAY&&saved.result?.available&&saved.result.videoId===id)return {...saved.result,cached:true};}}catch{}
- const result=await uncachedGermanCaptions(env,id);
+ // Cache key gồm ngôn ngữ để không trả nhầm track khi anh đổi ngôn ngữ.
+ try{const row=(await sql(env,'SELECT value FROM app_config WHERE name=?',[name])).rows[0];if(row){const saved=JSON.parse(row.value);if(saved.savedAt>Date.now()-30*DAY&&saved.result?.available&&saved.result.videoId===id&&(!language||sameCaptionLanguage(saved.result.language,language)))return {...saved.result,cached:true};}}catch{}
+ const result=await uncachedCaptions(env,id,language);
  if(result.available){result.videoId=id;try{await sql(env,'INSERT INTO app_config(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',[name,JSON.stringify({savedAt:Date.now(),result})]);}catch{}}
  return result;
 }
-async function uncachedGermanCaptions(env,id){
+async function uncachedCaptions(env,id,language){
  if(!/^[A-Za-z0-9_-]{11}$/.test(id||''))throw error(400,'Mã video không hợp lệ.');
- // Hosted transcript API first: direct YouTube requests from Vercel often fail
- // even when the same extractor works on a desktop. Keep Python as fallback.
- const service=await serviceGermanCaptions(env,id);if(service?.available)return service;
- const fallback=env.TRANSCRIPT_NATIVE_FETCH||env.TRANSCRIPT_BACKEND_URL||env.TRANSCRIPT_BACKEND_TOKEN?await fetchElioTranscript(env,id,['de']):await directGermanCaptions(env,id);
- if(fallback.available||!service)return fallback;
- return {...fallback,code:service.code,reason:service.reason+' Nguồn dự phòng: '+fallback.reason,retryable:service.retryable||fallback.retryable,retryAfter:service.retryAfter};
+ /* Trực tiếp từ YouTube trước để biết đủ danh sách track mọi ngôn ngữ;
+    dịch vụ chép lời và backend Python là dự phòng khi máy chủ bị chặn. */
+ const direct=await directCaptions(env,id,language);
+ if(direct.available)return direct;
+ const tracks=direct.tracks||[];
+ const chosen=tracks.length?orderCaptionCandidates(tracks.map(t=>({languageCode:t.languageCode,kind:t.kind,baseUrl:'https://www.youtube.com/api/timedtext'})),language)[0]:null;
+ const fallbackLanguage=language||chosen?.languageCode||'de';
+ if(language&&tracks.length&&!chosen)return direct;
+ const service=await serviceCaptions(env,id,fallbackLanguage);
+ if(service?.available)return {...service,tracks:tracks.length?tracks:service.tracks};
+ if(env.TRANSCRIPT_NATIVE_FETCH||env.TRANSCRIPT_BACKEND_URL||env.TRANSCRIPT_BACKEND_TOKEN){
+  const backend=await fetchElioTranscript(env,id,[fallbackLanguage]);
+  if(backend.available)return {...backend,tracks:tracks.length?tracks:[{languageCode:backend.language,kind:backend.source==='youtube-auto'?'asr':'manual',name:''}]};
+  if(service)return {...backend,tracks,code:service.code,reason:service.reason+' Nguồn dự phòng: '+backend.reason,retryable:service.retryable||backend.retryable,retryAfter:service.retryAfter};
+  return {...backend,tracks};
+ }
+ if(service)return {...direct,code:service.code,reason:service.reason+' Nguồn dự phòng: '+direct.reason,retryable:service.retryable||direct.retryable,retryAfter:service.retryAfter};
+ return direct;
 }
-async function directGermanCaptions(env,id){
- const unavailable=(reason,code='CAPTIONS_UNAVAILABLE')=>({available:false,reason,code,cues:[]});let stage='trang video';
- try{const response=await fetchCaptionResource('https://www.youtube.com/watch?v='+id+'&hl=de');if(!response.ok)return unavailable('YouTube chưa cho máy chủ đọc trang video (HTTP '+response.status+').');const html=await response.text();if(html.length>6000000)return unavailable('Trang video quá lớn để đọc phụ đề.');const page=youtubeCaptionPage(html,id);if(!page.tracks)return unavailable(page.reason,page.code);const tracks=page.tracks;const candidates=tracks.filter(t=>/^de(?:[-_]|$)/i.test(t.languageCode||'')).sort((a,b)=>Number(a.kind==='asr')-Number(b.kind==='asr'));if(!candidates.length)return unavailable('Không tìm được phụ đề tiếng Đức gốc có thể tải. Không dùng phụ đề ngôn ngữ khác làm đáp án.');let track,data,lastReason='YouTube trả tệp phụ đề trống.',lastCode='CAPTIONS_EMPTY';
+async function directCaptions(env,id,language){
+ const unavailable=(reason,code='CAPTIONS_UNAVAILABLE',tracks=[])=>({available:false,reason,code,cues:[],tracks});let stage='trang video',knownTracks=[];
+ try{const response=await fetchCaptionResource('https://www.youtube.com/watch?v='+id+'&hl=vi');if(!response.ok)return unavailable('YouTube chưa cho máy chủ đọc trang video (HTTP '+response.status+').');const html=await response.text();if(html.length>6000000)return unavailable('Trang video quá lớn để đọc phụ đề.');const page=youtubeCaptionPage(html,id);if(!page.tracks)return unavailable(page.reason,page.code);const tracks=usableCaptionTracks(page.tracks);knownTracks=captionTrackInfo(tracks);const candidates=orderCaptionCandidates(tracks,language);if(!candidates.length)return unavailable(language?'Video không có phụ đề gốc bằng ngôn ngữ anh chọn.':'Video không có phụ đề gốc có thể tải.','CAPTIONS_TRACKS_MISSING',knownTracks);let track,data,lastReason='YouTube trả tệp phụ đề trống.',lastCode='CAPTIONS_EMPTY';
  stage='tệp phụ đề';
- for(const candidate of candidates.slice(0,3)){
+ for(const candidate of candidates.slice(0,4)){
   let url;try{url=new URL(candidate.baseUrl);}catch{continue;}
-  if(url.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(url.hostname)||url.pathname!=='/api/timedtext'||url.username||url.password||url.port)continue;
+  if(url.protocol!=='https:'||!['www.youtube.com','youtube.com'].includes(url.hostname)||url.pathname!=='/api/timedtext'||url.username||url.password||url.port||url.searchParams.has('tlang'))continue;
   // Request the exact supplied URL first. Re-serializing signed query parameters can invalidate it.
   const sources=[candidate.baseUrl];if(!String(url.searchParams.get('sparams')||'').split(',').includes('fmt')&&url.searchParams.get('fmt')!=='json3'){const jsonURL=new URL(candidate.baseUrl);jsonURL.searchParams.set('fmt','json3');sources.push(jsonURL.href);}
-  for(const source of sources){const res=await fetchCaptionResource(source);if(!res.ok)return unavailable('YouTube không trả tệp phụ đề (HTTP '+res.status+').','CAPTIONS_HTTP_ERROR');const raw=await res.text();if(!raw.trim()){lastReason='YouTube trả tệp phụ đề rỗng (HTTP '+res.status+', 0 ký tự nội dung). Đã thử URL gốc và các định dạng hợp lệ.';lastCode='CAPTIONS_EMPTY';continue;}if(raw.length>3000000)return unavailable('Tệp phụ đề vượt giới hạn 3 MB.','CAPTIONS_TOO_LARGE');const parsed=parseCaptionPayload(raw);if(parsed){data=parsed;track=candidate;break;}lastReason='YouTube trả nội dung không phải JSON3, XML hoặc WebVTT hợp lệ.';lastCode='CAPTIONS_FORMAT_ERROR';}
+  for(const source of sources){const res=await fetchCaptionResource(source);if(!res.ok){lastReason='YouTube không trả tệp phụ đề (HTTP '+res.status+').';lastCode='CAPTIONS_HTTP_ERROR';continue;}const raw=await res.text();if(!raw.trim()){lastReason='YouTube trả tệp phụ đề rỗng (HTTP '+res.status+', 0 ký tự nội dung). Đã thử URL gốc và các định dạng hợp lệ.';lastCode='CAPTIONS_EMPTY';continue;}if(raw.length>3000000){lastReason='Tệp phụ đề vượt giới hạn 3 MB.';lastCode='CAPTIONS_TOO_LARGE';continue;}const parsed=parseCaptionPayload(raw);if(parsed){data=parsed;track=candidate;break;}lastReason='YouTube trả nội dung không phải JSON3, XML hoặc WebVTT hợp lệ.';lastCode='CAPTIONS_FORMAT_ERROR';}
   if(data)break;
  }
- if(!data)return unavailable(lastReason,lastCode);
- const cues=[];const events=Array.isArray(data.events)?data.events:[];for(let i=0;i<events.length;i++){const e=events[i];if(!e||e.tStartMs===null||e.tStartMs===undefined)continue;const text=(Array.isArray(e.segs)?e.segs:[]).map(s=>typeof s?.utf8==='string'?s.utf8:'').join('').replace(/\s+/g,' ').trim(),start=Number(e.tStartMs)/1000;let end=(Number(e.tStartMs)+Number(e.dDurationMs))/1000;if(e.dDurationMs===null||e.dDurationMs===undefined||!Number.isFinite(end)||end<=start){const next=events.slice(i+1).find(n=>n&&n.tStartMs!==null&&n.tStartMs!==undefined&&Number.isFinite(Number(n.tStartMs))&&Number(n.tStartMs)>Number(e.tStartMs));end=next?Number(next.tStartMs)/1000:NaN;}if(!text||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)continue;const previous=cues[cues.length-1];if(previous&&previous.text===text&&previous.start===start&&previous.end===end)continue;cues.push({start,end,text});if(cues.length>10000)return unavailable('Phụ đề vượt 10000 đoạn. Hãy dùng video ngắn hơn.');}if(!cues.length)return unavailable('Tệp phụ đề không có đoạn lời thoại đọc được.');return {available:true,source:track.kind==='asr'?'youtube-auto':'youtube',language:track.languageCode,cues};
- }catch(e){const kind=e?.name==='AbortError'||e?.name==='TimeoutError'?'quá thời gian chờ':String(e?.name||'Error').slice(0,40);if(e?.status)return unavailable('Bước '+stage+': '+e.message,'CAPTIONS_REDIRECT_ERROR');const detail=String(e?.message||'không có mô tả').replace(/https?:\/\/[^\s"'<>]+/g,'[URL]').replace(/[\r\n]/g,' ').slice(0,160);return unavailable('Lỗi tải '+stage+' từ YouTube · '+kind+': '+detail+'. Video có CC vẫn có thể gặp lỗi truy cập này.','CAPTIONS_TRANSPORT_ERROR');}
+ if(!data)return unavailable(lastReason,lastCode,knownTracks);
+ const cues=[];const events=Array.isArray(data.events)?data.events:[];for(let i=0;i<events.length;i++){const e=events[i];if(!e||e.tStartMs===null||e.tStartMs===undefined)continue;const text=(Array.isArray(e.segs)?e.segs:[]).map(s=>typeof s?.utf8==='string'?s.utf8:'').join('').replace(/\s+/g,' ').trim(),start=Number(e.tStartMs)/1000;let end=(Number(e.tStartMs)+Number(e.dDurationMs))/1000;if(e.dDurationMs===null||e.dDurationMs===undefined||!Number.isFinite(end)||end<=start){const next=events.slice(i+1).find(n=>n&&n.tStartMs!==null&&n.tStartMs!==undefined&&Number.isFinite(Number(n.tStartMs))&&Number(n.tStartMs)>Number(e.tStartMs));end=next?Number(next.tStartMs)/1000:NaN;}if(!text||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start)continue;const previous=cues[cues.length-1];if(previous&&previous.text===text&&previous.start===start&&previous.end===end)continue;cues.push({start,end,text});if(cues.length>10000)return unavailable('Phụ đề vượt 10000 đoạn. Hãy dùng video ngắn hơn.','CAPTIONS_TOO_LARGE',knownTracks);}if(!cues.length)return unavailable('Tệp phụ đề không có đoạn lời thoại đọc được.','CAPTIONS_EMPTY',knownTracks);return {available:true,source:track.kind==='asr'?'youtube-auto':'youtube',language:track.languageCode,cues,tracks:knownTracks};
+ }catch(e){const kind=e?.name==='AbortError'||e?.name==='TimeoutError'?'quá thời gian chờ':String(e?.name||'Error').slice(0,40);if(e?.status)return unavailable('Bước '+stage+': '+e.message,'CAPTIONS_REDIRECT_ERROR',knownTracks);const detail=String(e?.message||'không có mô tả').replace(/https?:\/\/[^\s"'<>]+/g,'[URL]').replace(/[\r\n]/g,' ').slice(0,160);return unavailable('Lỗi tải '+stage+' từ YouTube · '+kind+': '+detail+'. Video có CC vẫn có thể gặp lỗi truy cập này.','CAPTIONS_TRANSPORT_ERROR',knownTracks);}
 }
 function normalizeTranscriptCues(cues,start,end){
  if(!Array.isArray(cues)||cues.length>150)throw error(502,'AI trả bản chép sai định dạng.');
@@ -648,7 +716,7 @@ if(path==='/api/state'&&request.method==='PUT')return json(await saveRecord(env,
 if(path==='/api/shared'&&request.method==='PUT')return json(await saveRecord(env,u,await body(request,VOCAB_LIMIT+1000000),true));
 if(path==='/api/speech/tts'&&request.method==='POST')return json(await generateSpeech(env,u,await body(request,12000)));
 if(path==='/api/listening/metadata'&&request.method==='POST'){const d=await body(request,500);await limit(env,'youtube-title:'+u.id,30,60000);return json(await youtubeMetadata(d.id));}
-if(path==='/api/listening/captions'&&request.method==='POST'){const d=await body(request,500);await limit(env,'captions:'+u.id,20,60000);return json(await publicGermanCaptions(env,d.id));}
+if(path==='/api/listening/captions'&&request.method==='POST'){const d=await body(request,500);await limit(env,'captions:'+u.id,20,60000);return json(await publicCaptions(env,d.id,d.language));}
 if(path==='/api/listening/transcribe-request'&&request.method==='POST'){const d=await body(request,2000);await limit(env,'transcribe-request:'+u.id,30,60000);return json(await transcribeRequest(env,u,d));}
 if(path==='/api/listening/transcribe-request'&&request.method==='GET')return json(await transcribeStatus(env,u,url.searchParams.get('youtubeId')||''));
 if(path==='/api/admin/listening/reset-legacy'&&request.method==='POST'){
@@ -668,7 +736,7 @@ if(path==='/api/admin/listening/transcript-backend'){
  if(request.method!=='POST')throw error(405,'Method not allowed');
  await limit(env,'transcript-check:'+u.id,5,60000);
  const d=await body(request,500);
- if(d.id!==undefined){if(!/^[A-Za-z0-9_-]{11}$/.test(d.id||''))throw error(400,'Mã video không hợp lệ.');return json(await publicGermanCaptions(env,d.id));}
+ if(d.id!==undefined){if(!/^[A-Za-z0-9_-]{11}$/.test(d.id||''))throw error(400,'Mã video không hợp lệ.');return json(await publicCaptions(env,d.id,d.language));}
  return json(await checkTranscriptBackend(env));
 }
 if(path==='/api/admin/listening/transcript-key'){admin(u);if(request.method==='PUT'){const d=await body(request,2000);if(typeof d.key!=='string'||!/^[A-Za-z0-9_\-]{16,300}$/.test(d.key))throw error(400,'API key không hợp lệ.');await sql(env,"INSERT INTO app_config(name,value) VALUES('transcriptSecret',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",[await encrypt(env,d.key)]);transcriptServiceWaitUntil=0;return json({ok:true});}if(request.method==='GET')return json({configured:!!(await sql(env,"SELECT name FROM app_config WHERE name='transcriptSecret'")).rows.length});if(request.method==='DELETE'){await sql(env,"DELETE FROM app_config WHERE name='transcriptSecret'");return json({ok:true});}throw error(405,'Method not allowed');}

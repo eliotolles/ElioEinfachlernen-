@@ -57,7 +57,6 @@ body.side-expanded .main{margin-left:216px}
 .page .sub{color:var(--muted);font-size:14px}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .rise{animation:rise .4s ease both}
-/* ---------- thư viện ---------- */
 .search{display:flex;align-items:center;gap:9px;background:var(--card);border:1px solid var(--line);
   border-radius:999px;padding:11px 17px;margin:18px 0 4px;max-width:640px}
 .search svg{width:18px;height:18px;color:var(--muted)}
@@ -125,6 +124,8 @@ body.dark .switch.on::after{background:#111}
 .login-card .logo{margin:0 0 18px;width:46px;height:46px;border-radius:12px}
 .login-card h1{font-size:27px;margin:0 0 6px;letter-spacing:-.02em}
 .login-card p{color:var(--muted);margin:0 0 24px;line-height:1.55}
+.cap-picker{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.cap-lang{padding:8px 13px;border-radius:999px;border:1px solid var(--line);background:var(--soft,transparent);color:inherit;font-weight:650;cursor:pointer;font-size:14px}.cap-lang.on{background:var(--accent,#ffd60a);color:#111;border-color:transparent}
+.auth-tabs{display:flex;gap:8px;margin:0 0 18px}.auth-tabs button{flex:1;padding:11px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted);font-weight:650;cursor:pointer;font-size:15px}.auth-tabs button.on{background:var(--accent,#ffd60a);color:#111;border-color:transparent}
 /* ---------- trang xem video: hai cột ---------- */
 .watch-page{padding:16px 28px 40px}
 .watch-wrap{max-width:1680px;margin:0 auto;display:grid;gap:24px;
@@ -668,14 +669,14 @@ function unitsOf(v){
   v.cues.forEach((c,i)=>{
     const text=cleanCueText(c.text);
     if(!cur)cur={first:i,last:i,start:c.start,end:c.end,text};
-    else{cur.last=i;cur.end=c.end;cur.text=cleanCueText(cur.text+' '+text);}
+    else{cur.last=i;cur.end=c.end;cur.text=cleanCueText(joinCueText(cur.text,text,langOf(v)));}
     const next=v.cues[i+1];
     const nextText=next?cleanCueText(next.text):'';
     /* Gộp đủ câu như APK (dấu kết câu / lặng >1.4s), ưu tiên trọn câu kể cả câu dài,
        nhưng "..." hay "…" là ngắt quãng chứ chưa hết câu, và cue sau bắt đầu
        bằng chữ thường/dấu câu thì vẫn là phần nối tiếp của cùng một câu. */
     const ellipsis=/(?:\.\.\.|…)["'”’)]?\s*$/.test(text);
-    const endsSentence=!ellipsis&&/[.!?]["'”’)]?\s*$/.test(text);
+    const endsSentence=!ellipsis&&/[.!?。！？]["'”’)]?\s*$/.test(text);
     const incomplete=ellipsis||/[,;:]$/.test(text)
       ||/\b(?:und|oder|aber|denn|weil|dass|wenn|als|ob|die|der|das|den|dem|des|ein|eine|einen|einem|einer|im|am|an|in|auf|mit|von|zu|für|ist|sind|war|hat|haben|wird|werden|kann|muss|nicht|auch|noch|so|wie)$/i.test(text);
     const continues=!!next&&(/^[a-zäöüß0-9,;:)]/.test(nextText)||incomplete);
@@ -743,7 +744,7 @@ async function syncNow(){
         [...(serverMine.videos||[]),...(local.videos||[])].forEach(v=>{
           if(deletedVids.has(v.id))return;
           const old=vidById.get(v.id);
-          if(!old||((v.cues&&v.cues.length)&&!(old.cues&&old.cues.length)))vidById.set(v.id,v);});
+          if(!old||(Number(v.captionUpdatedAt||0)>Number(old.captionUpdatedAt||0))||((v.cues&&v.cues.length)&&!(old.cues&&old.cues.length)&&!old.captionUpdatedAt))vidById.set(v.id,v);});
         serverMine.videos=[...vidById.values()];
         const cols=new Set((serverMine.collections||[]).map(c=>c.id));
         serverMine.collections=[...(serverMine.collections||[]),...(local.collections||[]).filter(c=>!cols.has(c.id))];
@@ -835,33 +836,48 @@ function render(){
   return renderHome(app);
 }
 /* ---------- đăng nhập ---------- */
-function renderLogin(app,error){
+function renderLogin(app,error,mode){
+  const registering=mode==='register';
   app.innerHTML='<div class="login-wrap"><div class="login-card">'
     +'<div class="logo"><img src="/favicon.svg" alt="Logo Elio"></div><h1>Nghe một chút.<br>Hiểu nhiều hơn.</h1>'
-    +'<p>Đăng nhập bằng tài khoản Elio Einfach của anh để mở đúng thư viện video, phụ đề song ngữ và tiến độ học trên web.</p>'
+    +'<p>'+(registering?'Tạo tài khoản mới ngay tại đây — dùng chung với web chính Elio Einfach, đăng ký xong vào thẳng thư viện của anh.':'Đăng nhập bằng tài khoản Elio Einfach của anh để mở đúng thư viện video, phụ đề song ngữ và tiến độ học trên web.')+'</p>'
+    +'<div class="auth-tabs" role="tablist"><button type="button" role="tab" aria-selected="'+(!registering)+'" class="'+(!registering?'on':'')+'" onclick="renderLoginMode(\'login\')">Đăng nhập</button><button type="button" role="tab" aria-selected="'+registering+'" class="'+(registering?'on':'')+'" onclick="renderLoginMode(\'register\')">Đăng ký</button></div>'
     +(error?'<div class="error">'+esc(error)+'</div>':'')
     +'<form id="login-form"><div class="field"><label>Email</label>'
     +'<input id="login-email" type="email" autocomplete="username" inputmode="email" placeholder="email của anh" required></div>'
     +'<div class="field"><label>Mật khẩu</label>'
-    +'<input id="login-pass" type="password" autocomplete="current-password" placeholder="mật khẩu web Elio Einfach" required></div>'
-    +'<button class="btn" id="login-btn" type="submit">Đăng nhập</button></form>'
-    +'<p class="note" style="margin-top:16px;text-align:center">Phiên đăng nhập được giữ 7 ngày như trên web.</p>'
+    +'<input id="login-pass" type="password" autocomplete="'+(registering?'new-password':'current-password')+'" minlength="8" placeholder="'+(registering?'mật khẩu mới, ít nhất 8 ký tự':'mật khẩu web Elio Einfach')+'" required></div>'
+    +(registering?'<div class="field"><label>Nhập lại mật khẩu</label><input id="login-pass2" type="password" autocomplete="new-password" minlength="8" placeholder="nhập lại mật khẩu mới" required></div>':'')
+    +'<button class="btn" id="login-btn" type="submit">'+(registering?'Đăng ký và vào thư viện':'Đăng nhập')+'</button></form>'
+    +'<p class="note" style="margin-top:16px;text-align:center">'+(registering?'Tài khoản này đăng nhập được luôn ở web chính Elio Einfach.':'Phiên đăng nhập được giữ 7 ngày như trên web.')+'</p>'
     +'</div></div>';
   $('#login-form').onsubmit=async e=>{
     e.preventDefault();
-    const btn=$('#login-btn');btn.disabled=true;btn.textContent='Đang đăng nhập…';
+    const btn=$('#login-btn');
+    const email=$('#login-email').value.trim(),password=$('#login-pass').value;
+    if(registering){
+      if(password.length<8){renderLogin(app,'Mật khẩu cần ít nhất 8 ký tự anh nhé.','register');return;}
+      if(password!==($('#login-pass2')||{}).value){renderLogin(app,'Hai lần nhập mật khẩu chưa khớp. Anh nhập lại giúp em nhé.','register');return;}
+    }
+    btn.disabled=true;btn.textContent=registering?'Đang tạo tài khoản…':'Đang đăng nhập…';
     try{
-      const r=await api('/api/auth/login','POST',{email:$('#login-email').value.trim(),password:$('#login-pass').value});
+      const r=await api(registering?'/api/auth/register':'/api/auth/login','POST',{email,password});
       S.user=r&&r.user;
       await loadLibrary();
       S.tab='home';go('home');
-      toast('Chào anh, thư viện nghe đã sẵn sàng');
+      toast(registering?'Đăng ký xong rồi anh ạ, thư viện của anh đây':'Chào anh, thư viện nghe đã sẵn sàng');
     }catch(err){
-      renderLogin(app,err.message||'Đăng nhập không thành công. Anh kiểm tra lại email và mật khẩu nhé.');
+      const raw=String((err&&err.message)||'');
+      const friendly=/ACCOUNT_EXISTS|đã có tài khoản/i.test(raw)||(err&&err.code==='ACCOUNT_EXISTS')
+        ?'Email này đã có tài khoản rồi anh ạ. Anh chuyển sang Đăng nhập nhé.'
+        :/Failed to fetch|NetworkError|network/i.test(raw)?'Mạng đang lỗi, chưa kết nối được máy chủ. Anh kiểm tra mạng rồi thử lại nhé.'
+        :raw||(registering?'Đăng ký chưa thành công. Anh kiểm tra lại email và mật khẩu nhé.':'Đăng nhập không thành công. Anh kiểm tra lại email và mật khẩu nhé.');
+      renderLogin(app,friendly,registering?'register':'login');
     }
   };
 }
 /* ---------- thư viện ---------- */
+window.renderLoginMode=mode=>renderLogin($('#app'),null,mode);
 function catCount(cat){
   const vids=allVideos();
   if(cat==='all')return vids.length;
@@ -1260,10 +1276,92 @@ window.saveFeedback=()=>{
   scheduleSync();closeModal();toast('Đã lưu phản hồi của anh');
 };
 /* ---------- lấy phụ đề / thêm video ---------- */
-async function getCaptions(youtubeId,onStage){
+
+/* ---------- phụ đề mọi ngôn ngữ ---------- */
+const LANG_NAMES={zh:'Tiếng Trung',th:'Tiếng Thái',ko:'Tiếng Hàn',ja:'Tiếng Nhật',en:'Tiếng Anh',de:'Tiếng Đức',ru:'Tiếng Nga',vi:'Tiếng Việt',fr:'Tiếng Pháp',es:'Tiếng Tây Ban Nha',pt:'Tiếng Bồ Đào Nha',it:'Tiếng Ý',ar:'Tiếng Ả Rập',hi:'Tiếng Hindi',id:'Tiếng Indonesia',ms:'Tiếng Mã Lai',nl:'Tiếng Hà Lan',pl:'Tiếng Ba Lan',tr:'Tiếng Thổ Nhĩ Kỳ',uk:'Tiếng Ukraina',cs:'Tiếng Séc',sv:'Tiếng Thụy Điển',da:'Tiếng Đan Mạch',fi:'Tiếng Phần Lan',el:'Tiếng Hy Lạp',he:'Tiếng Do Thái',iw:'Tiếng Do Thái',fa:'Tiếng Ba Tư',ur:'Tiếng Urdu',bn:'Tiếng Bengal',ta:'Tiếng Tamil',te:'Tiếng Telugu',km:'Tiếng Khmer',lo:'Tiếng Lào',my:'Tiếng Miến Điện',fil:'Tiếng Philippines',hu:'Tiếng Hungary',ro:'Tiếng Rumani',bg:'Tiếng Bulgaria',hr:'Tiếng Croatia',sr:'Tiếng Serbia',sk:'Tiếng Slovak',sl:'Tiếng Slovenia',lt:'Tiếng Litva',lv:'Tiếng Latvia',et:'Tiếng Estonia',no:'Tiếng Na Uy',nb:'Tiếng Na Uy',ca:'Tiếng Catalan',eu:'Tiếng Basque',gl:'Tiếng Galicia',ka:'Tiếng Gruzia',hy:'Tiếng Armenia',az:'Tiếng Azerbaijan',kk:'Tiếng Kazakh',uz:'Tiếng Uzbek',mn:'Tiếng Mông Cổ',ne:'Tiếng Nepal',si:'Tiếng Sinhala',am:'Tiếng Amharic',sw:'Tiếng Swahili',af:'Tiếng Afrikaans',sq:'Tiếng Albania',be:'Tiếng Belarus',bs:'Tiếng Bosnia',eo:'Tiếng Esperanto',is:'Tiếng Iceland',ga:'Tiếng Ireland',cy:'Tiếng Wales',mt:'Tiếng Malta',mk:'Tiếng Macedonia',ku:'Tiếng Kurd',ps:'Tiếng Pashto',sd:'Tiếng Sindhi',ml:'Tiếng Malayalam',mr:'Tiếng Marathi',pa:'Tiếng Punjab',gu:'Tiếng Gujarati',kn:'Tiếng Kannada',or:'Tiếng Oriya',as:'Tiếng Assam',ceb:'Tiếng Cebuano',hmn:'Tiếng Hmong',jw:'Tiếng Java',su:'Tiếng Sunda',la:'Tiếng Latinh',sa:'Tiếng Phạn',yi:'Tiếng Yiddish',zu:'Tiếng Zulu',xh:'Tiếng Xhosa',st:'Tiếng Sotho',ha:'Tiếng Hausa',yo:'Tiếng Yoruba',ig:'Tiếng Igbo',so:'Tiếng Somalia',ku:'Tiếng Kurd',tg:'Tiếng Tajik',ky:'Tiếng Kyrgyz',tk:'Tiếng Turkmen',tt:'Tiếng Tatar',ba:'Tiếng Bashkir',sah:'Tiếng Yakut',ug:'Tiếng Uyghur',bo:'Tiếng Tây Tạng',dz:'Tiếng Dzongkha',dv:'Tiếng Dhivehi',sm:'Tiếng Samoa',haw:'Tiếng Hawaii',mi:'Tiếng Maori',co:'Tiếng Corsica',fy:'Tiếng Frisia',gd:'Tiếng Gael Scotland',lb:'Tiếng Luxembourg',oc:'Tiếng Occitan',ht:'Tiếng Haiti',mg:'Tiếng Malagasy',ny:'Tiếng Chichewa',sn:'Tiếng Shona',rw:'Tiếng Kinyarwanda',ak:'Tiếng Akan',bho:'Tiếng Bhojpuri',mai:'Tiếng Maithili',doi:'Tiếng Dogri',kok:'Tiếng Konkani',mni:'Tiếng Meitei',sa:'Tiếng Phạn'};
+const langBase=code=>String(code||'').toLowerCase().split(/[-_]/)[0];
+function langName(code){
+  const base=langBase(code);
+  if(LANG_NAMES[base])return LANG_NAMES[base]+(code&&String(code).toLowerCase()!==base?' ('+code+')':'');
+  try{const n=new Intl.DisplayNames(['vi'],{type:'language'}).of(code);if(n&&n!==code)return n;}catch(e){}
+  return code||'Không rõ';
+}
+const langOf=v=>(v&&v.language)||'de';
+const NO_SPACE_LANGS=new Set(['zh','ja','th','km','lo','my']);
+function joinCueText(a,b,lang){
+  if(!a)return b;if(!b)return a;
+  return NO_SPACE_LANGS.has(langBase(lang))?a+b:a+' '+b;
+}
+function segmentWords(text,lang){
+  const s=String(text||'');
+  if(NO_SPACE_LANGS.has(langBase(lang))&&typeof Intl!=='undefined'&&Intl.Segmenter){
+    try{
+      const seg=new Intl.Segmenter(lang||'und',{granularity:'word'});
+      const out=[];
+      for(const part of seg.segment(s))out.push({text:part.segment,word:!!part.isWordLike});
+      if(out.length)return out;
+    }catch(e){}
+  }
+  const out=[];let last=0;
+  const re=/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu;let m;
+  while((m=re.exec(s))){if(m.index>last)out.push({text:s.slice(last,m.index),word:false});
+    out.push({text:m[0],word:true});last=m.index+m[0].length;}
+  if(last<s.length)out.push({text:s.slice(last),word:false});
+  return out;
+}
+function applyCaptions(v,result){
+  if(!v||!result||!Array.isArray(result.cues))return false;
+  const changed=langOf(v)!==(result.language||langOf(v))
+    ||JSON.stringify((v.cues||[]).map(c=>c.text))!==JSON.stringify(result.cues.map(c=>c.text));
+  v.cues=result.cues;
+  if(result.language)v.language=result.language;
+  if(Array.isArray(result.tracks)&&result.tracks.length)v.captionTracks=result.tracks;
+  v.transcriptSource=result.source==='youtube-auto'?'youtube-auto':'youtube';
+  v.captionUpdatedAt=Date.now();
+  if(changed){
+    delete v.translations;
+    try{const p=S.mine&&S.mine.progress&&S.mine.progress[v.id];
+      if(p){p.translations={};delete p.analysis;}}catch(e){}
+  }
+  return true;
+}
+function captionPickerHtml(v){
+  const tracks=(v&&v.captionTracks)||[];
+  if(!tracks.length)return '';
+  const seen=new Set(),uniq=[];
+  for(const t of tracks){const k=String(t.languageCode).toLowerCase()+':'+t.kind;
+    if(seen.has(k))continue;seen.add(k);uniq.push(t);}
+  if(uniq.length<2)return '<div class="note" style="margin:8px 0">Phụ đề: <b>'+esc(langName(langOf(v)))+'</b></div>';
+  return '<div class="cap-picker" role="group" aria-label="Ngôn ngữ phụ đề">'
+    +'<span class="note">Phụ đề:</span>'
+    +uniq.map(t=>{
+      const on=String(t.languageCode).toLowerCase()===String(langOf(v)).toLowerCase();
+      return '<button type="button" class="cap-lang'+(on?' on':'')+'" aria-pressed="'+on+'" '
+        +'onclick="switchCaptionLanguage(\''+esc(t.languageCode)+'\')">'
+        +esc(langName(t.languageCode))+(t.kind==='asr'?' · tự động':'')+'</button>';}).join('')
+    +'</div>';
+}
+window.switchCaptionLanguage=async code=>{
+  const v=videoById(S.videoId);if(!v||!v.youtubeId)return;
+  if(String(code).toLowerCase()===String(langOf(v)).toLowerCase())return;
+  toast('Đang lấy phụ đề '+langName(code)+'…');
   try{
-    const cap=await api('/api/listening/captions','POST',{id:youtubeId});
-    if(cap&&cap.available&&Array.isArray(cap.cues)&&cap.cues.length)return cap.cues;
+    const result=await getCaptions(v.youtubeId,null,code);
+    let mineVideo=S.mine.videos.find(x=>x.id===v.id);
+    if(!mineVideo){mineVideo={...v};S.mine.videos.push(mineVideo);}
+    applyCaptions(mineVideo,result);
+    if(mineVideo!==v)applyCaptions(v,result);
+    activeCue=0;try{resetPractice();}catch(e){}
+    await syncNow();
+    toast('Đã đổi phụ đề sang '+langName(result.language||code));
+    render();
+  }catch(e){toast('Chưa đổi được phụ đề: '+e.message);}
+};
+
+async function getCaptions(youtubeId,onStage,language){
+  try{
+    const cap=await api('/api/listening/captions','POST',language?{id:youtubeId,language}:{id:youtubeId});
+    if(cap&&cap.available&&Array.isArray(cap.cues)&&cap.cues.length)return cap;
     throw new Error((cap&&cap.reason)||'Máy chủ chưa lấy được phụ đề.');
   }catch(serverError){
     if(onStage)onStage();
@@ -1273,7 +1371,7 @@ async function getCaptions(youtubeId,onStage){
       const timer=ctrl?setTimeout(()=>ctrl.abort(),25000):null;
       try{
         r=await fetch('https://api.freetranscriptapi.com/v1/transcript?video_url='
-          +encodeURIComponent(youtubeId)+'&lang=de',ctrl?{signal:ctrl.signal}:undefined);
+          +encodeURIComponent(youtubeId)+'&lang='+encodeURIComponent(language||'de'),ctrl?{signal:ctrl.signal}:undefined);
       }finally{if(timer)clearTimeout(timer);}
     }catch(e){
       throw new Error(e&&e.name==='AbortError'
@@ -1284,8 +1382,8 @@ async function getCaptions(youtubeId,onStage){
     if(!r.ok)throw new Error('Dịch vụ phụ đề trả lỗi '+r.status+'. Anh thử lại sau ít phút nhé.');
     const data=await r.json().catch(()=>null);
     if(!data||!Array.isArray(data.transcript)||!data.transcript.length
-      ||(data.language&&!/^de(?:[-_]|$)/i.test(data.language)))
-      throw new Error('Video này chưa có phụ đề tiếng Đức lấy được.');
+      ||(language&&data.language&&langBase(data.language)!==langBase(language)))
+      throw new Error(language?('Video này chưa có phụ đề '+langName(language)+' lấy được.'):'Video này chưa có phụ đề lấy được.');
     const cues=data.transcript
       .map(c=>{
         if(!c||typeof c.text!=='string'||!c.text.trim()||!isFinite(c.start))return null;
@@ -1294,7 +1392,7 @@ async function getCaptions(youtubeId,onStage){
         return end?{start:c.start,end,text:c.text.trim()}:null;})
       .filter(Boolean).sort((a,b)=>a.start-b.start);
     if(!cues.length)throw new Error('Phụ đề của video trống.');
-    return cues;
+    return {available:true,source:'youtube',via:'freetranscriptapi',language:data.language||language||'de',cues,tracks:data.language?[{languageCode:data.language,kind:'manual',name:''}]:[]};
   }
 }
 async function getTitle(youtubeId){
@@ -1329,7 +1427,7 @@ function renderAdd(app){
   app.innerHTML=shell('<div class="page" style="max-width:760px">'
     +'<div style="display:flex;align-items:center;gap:12px;margin-bottom:18px">'
     +'<button class="icon-btn" onclick="setTab(\'library\')" aria-label="Quay lại">'+ICONS.back+'</button>'
-    +'<div><h1 style="font-size:21px">Thêm video</h1><div class="sub">Dán link YouTube, trang lấy phụ đề tiếng Đức cho anh</div></div></div>'
+    +'<div><h1 style="font-size:21px">Thêm video</h1><div class="sub">Dán link YouTube, trang lấy phụ đề mọi ngôn ngữ cho anh</div></div></div>'
     +'<form id="add-form">'
     +'<div class="field"><label>Link YouTube</label><input id="add-url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" required></div>'
     +'<div class="field"><label>Bộ sưu tập</label><select id="add-collection-choice" onchange="toggleNewCollection()">'
@@ -1344,7 +1442,7 @@ function renderAdd(app){
     +'<option value="youtube">YouTube</option><option value="podcast">Podcast</option><option value="quiz">Bài nghe &amp; Quiz</option></select></div></div>'
     +'<div id="add-error"></div>'
     +'<button class="btn" id="add-btn" type="submit">Thêm và lấy phụ đề</button>'
-    +'<p class="note" style="margin-top:14px">Video mới lưu vào thư viện cá nhân của anh và đồng bộ lên web. Nếu video không có phụ đề tiếng Đức, anh vẫn xem được và bổ sung sau.</p>'
+    +'<p class="note" style="margin-top:14px">Video mới lưu vào thư viện cá nhân của anh và đồng bộ lên web. Nếu video không có phụ đề, anh vẫn xem được và bổ sung sau.</p>'
     +'</form></div>');
   $('#add-form').onsubmit=async e=>{
     e.preventDefault();
@@ -1371,11 +1469,10 @@ function renderAdd(app){
       let v=S.mine.videos.find(x=>x.youtubeId===id&&(x.collectionId||null)===(col?col.id:null));
       if(!v){v={id:crypto.randomUUID(),kind:'video',youtubeId:id,title,collectionId:col?col.id:null,
         collection:col?col.title:'',category,level,cues:[],createdAt:Date.now()};S.mine.videos.push(v);}
-      btn.textContent='Đang lấy phụ đề tiếng Đức…';
+      btn.textContent='Đang lấy phụ đề…';
       if(!(v.cues&&v.cues.length)){
         try{
-          v.cues=await getCaptions(id,()=>{btn.textContent='Máy chủ chưa lấy được, đang lấy thẳng từ trình duyệt…';});
-          v.transcriptSource='youtube';
+          applyCaptions(v,await getCaptions(id,()=>{btn.textContent='Máy chủ chưa lấy được, đang lấy thẳng từ trình duyệt…';}));
         }catch(e2){try{autoCaptionTried.add(v.id);}catch(e3){}}
       }
       if(v.title&&/^YouTube\s*·/.test(v.title))v.title=title;
@@ -1405,8 +1502,10 @@ function stopPlayer(){
   if(Native)Native.keepScreenOn(false);
   else if(window.__wakeLock){window.__wakeLock.release().catch(()=>{});window.__wakeLock=null;}
 }
-function wordSpans(text){
-  return esc(text).replace(/([\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*)/gu,'<span class="w" data-word="$1">$1</span>');
+function wordSpans(text,lang){
+  const v=typeof videoById==='function'?videoById(S.videoId):null;
+  return segmentWords(text,lang||langOf(v)).map(p=>p.word
+    ?'<span class="w" data-word="'+esc(p.text)+'">'+esc(p.text)+'</span>':esc(p.text)).join('');
 }
 function ytCommand(func,args){
   const frame=$('#yt-frame');
@@ -1591,13 +1690,15 @@ window.closeModal=()=>{const b=$('#modal-back');if(b)b.remove();};
 function openSheet(html){
   openModal('<div class="sheet"><button class="x" onclick="closeModal()" aria-label="Đóng">×</button>'+html+'</div>');
 }
-window.speakGerman=text=>{
+window.speakText=(text,lang)=>{
   try{
     const u=new SpeechSynthesisUtterance(String(text||''));
-    u.lang='de-DE';u.rate=0.92;
+    const code=lang||langOf(typeof videoById==='function'?videoById(S.videoId):null);
+    u.lang=code==='zh'?'zh-CN':code==='en'?'en-US':code==='de'?'de-DE':code;u.rate=0.92;
     speechSynthesis.cancel();speechSynthesis.speak(u);
   }catch(e){toast('Trình duyệt chưa hỗ trợ đọc phát âm');}
 };
+window.speakGerman=text=>window.speakText(text);
 /* ---------- trang xem video ---------- */
 const MODE_DEFS=[['dictation',ICONS.keyboard,'Nghe chép'],['cloze',ICONS.cloze,'Đục lỗ'],['shadowing',ICONS.mic,'Shadowing']];
 function renderPlayer(app){
@@ -1640,7 +1741,7 @@ function renderPlayer(app){
               :'<button class="tr-btn" title="Dịch câu này" aria-label="Dịch câu này" onclick="event.stopPropagation();translateOne('+u.first+')">'+ICONS.translate+'</button>')
             +'</div>';}).join('')
        +'</div>'
-      :'<div class="transcript"><div class="empty" style="border:0">Video chưa có phụ đề.<br>Anh vẫn xem được, bấm nút dưới để thử lấy lại phụ đề tiếng Đức.'
+      :'<div class="transcript"><div class="empty" style="border:0">Video chưa có phụ đề.<br>Anh vẫn xem được, bấm nút dưới để thử lấy lại phụ đề.'
        +'<div class="btn-row" style="max-width:520px;margin:16px auto 0;flex-wrap:wrap"><button class="btn" onclick="fetchCaptions()">Lấy phụ đề</button><button class="btn soft" id="winner-btn" onclick="requestWinnerTranscribe()">Nhờ Winner chép phụ đề</button></div><div id="winner-note" class="note" style="margin-top:12px"></div>'
        +'<div id="cap-note" class="note" style="margin-top:12px"></div></div></div>')
     +'</div></section>'
@@ -1835,9 +1936,9 @@ async function analyzeVideo(force,upgrade){
       transcript=head+' … '+tail;
     }
     const text=await ai(
-      'Bạn là trợ lý học tiếng Đức cho người Việt trình độ B1-B2. Đọc phụ đề video sau và trả về JSON duy nhất: '
+      'Bạn là trợ lý học '+langName(langOf(v))+' cho người Việt. Đọc phụ đề video sau và trả về JSON duy nhất: '
       +'{"mainPoints":["4 ý chính của video, mỗi ý một câu tiếng Việt ngắn gọn, cụ thể theo nội dung"],'
-      +'"vocab":[{"word":"từ hoặc cụm tiếng Đức đáng học, kèm der/die/das nếu là danh từ","ipa":"phiên âm IPA","type":"loại từ","meaning":"nghĩa tiếng Việt ngắn"}]}. '
+      +'"vocab":[{"word":"từ hoặc cụm đáng học trong ngôn ngữ của video (kèm der/die/das nếu là danh từ tiếng Đức)","ipa":"phiên âm IPA","type":"loại từ","meaning":"nghĩa tiếng Việt ngắn"}]}. '
       +'vocab gồm 18 từ/cụm (tối thiểu 15, tối đa 20) hữu ích nhất cho người học B1-B2, ưu tiên từ xuất hiện trong video, không trùng nhau, tránh từ quá cơ bản. '
       +'Tiêu đề video: "'+v.title+'". Phụ đề: '+transcript,
       'listening.analyze');
@@ -1894,8 +1995,8 @@ window.openAiChat=()=>{
       const history=chatState.messages.filter(m=>!m.pending).slice(-8)
         .map(m=>(m.role==='me'?'Học viên: ':'AI: ')+m.text).join('\n');
       const answer=await ai(
-        'Bạn là gia sư tiếng Đức thân thiện cho người Việt trình độ B1. Trả lời bằng văn bản thường tiếng Việt, ngắn gọn, dễ hiểu. '
-        +'Trình bày đẹp: tiêu đề ngắn in đậm khi cần chia mục, gạch đầu dòng cho từng ý/cụm từ, cụm tiếng Đức kèm nghĩa tiếng Việt sau dấu gạch ngang. '
+        'Bạn là gia sư '+langName(langOf(v))+' thân thiện cho người Việt. Trả lời bằng văn bản thường tiếng Việt, ngắn gọn, dễ hiểu. '
+        +'Trình bày đẹp: tiêu đề ngắn in đậm khi cần chia mục, gạch đầu dòng cho từng ý/cụm từ, cụm từ trong ngôn ngữ của video kèm nghĩa tiếng Việt sau dấu gạch ngang. '
         +'Tuyệt đối không trả JSON, không code block, không ngoặc nhọn, không dấu nháy bao quanh danh sách. '
         +'Dựa vào video "'+v.title+'"'
         +(a&&a.mainPoints?'. Ý chính: '+a.mainPoints.join(' | '):'')
@@ -1943,7 +2044,7 @@ window.explainCurrent=async()=>{
   openSheet('<h3>Giải thích câu</h3><p lang="de" style="font-size:18px;font-weight:650;line-height:1.5">'+esc(c.text)+'</p>'
     +(m&&m.vi?'<p class="note">'+esc(m.vi)+'</p>':'')+'<div class="spinner"></div>');
   try{
-    const text=await ai('Giải thích câu tiếng Đức sau cho người Việt học trình độ B1. Trả lời bằng văn bản thường tiếng Việt, ngắn gọn, trình bày đẹp đúng 3 mục với tiêu đề in đậm: **Nghĩa tự nhiên**, **Từ vựng quan trọng** (gạch đầu dòng từng từ: từ kèm der/die/das nếu là danh từ, nghĩa tiếng Việt), **Ngữ pháp đáng chú ý** (gạch đầu dòng từng điểm). Tuyệt đối không trả JSON, không code block, không ngoặc nhọn. Câu: "'+c.text+'"'+(m&&m.vi?' Nghĩa tham khảo: "'+m.vi+'"':''),'listening.analyze','text');
+    const text=await ai('Giải thích câu '+langName(langOf(v))+' sau cho người Việt. Trả lời bằng văn bản thường tiếng Việt, ngắn gọn, trình bày đẹp đúng 3 mục với tiêu đề in đậm: **Nghĩa tự nhiên**, **Từ vựng quan trọng** (gạch đầu dòng từng từ: từ (kèm der/die/das nếu là danh từ tiếng Đức), nghĩa tiếng Việt), **Ngữ pháp đáng chú ý** (gạch đầu dòng từng điểm). Tuyệt đối không trả JSON, không code block, không ngoặc nhọn. Câu: "'+c.text+'"'+(m&&m.vi?' Nghĩa tham khảo: "'+m.vi+'"':''),'listening.analyze','text');
     openSheet('<h3>Giải thích câu</h3><p lang="de" style="font-size:18px;font-weight:650;line-height:1.5">'+esc(c.text)+'</p>'
       +richText(text)
       +(aiStatusError(text)?'<div class="btn-row"><button class="btn soft" onclick="explainCurrent()">Thử lại</button></div>':'')+'<div class="btn-row"><button class="btn soft" onclick="pinCurrent()">Ghim câu này</button>'
@@ -1955,18 +2056,18 @@ let lastLookup=null;
 window.lookupWord=async(word,cueIdx)=>{
   const v=videoById(S.videoId),c=v?unitAt(v,cueIdx):null;
   openModal('<div class="word-popup"><button class="x" onclick="closeModal()" aria-label="Đóng">×</button>'
-    +'<div class="word-lemma" lang="de">'+esc(word)+'</div>'
+    +'<div class="word-lemma" lang="'+esc(langOf(v))+'">'+esc(word)+'</div>'
     +'<p class="note">Đang tra nghĩa…</p><div class="spinner"></div></div>');
   try{
-    const text=await ai('Tra từ tiếng Đức "'+word+'" trong câu: "'+(c?c.text:'')+'". Trả về JSON duy nhất: {"word":"dạng gốc kèm quán từ der/die/das nếu là danh từ","ipa":"phiên âm IPA","type":"loại từ","meaning_vi":"nghĩa tiếng Việt trong ngữ cảnh này","example_de":"một câu ví dụ ngắn","example_vi":"nghĩa câu ví dụ","note":"ghi chú ngắn nếu có, không có để trống"}','dictionary.lookup');
+    const text=await ai('Tra từ '+langName(langOf(v))+' "'+word+'" trong câu: "'+(c?c.text:'')+'". Trả về JSON duy nhất: {"word":"dạng gốc (kèm quán từ der/die/das nếu là danh từ tiếng Đức)","ipa":"phiên âm IPA","type":"loại từ","meaning_vi":"nghĩa tiếng Việt trong ngữ cảnh này","example_de":"một câu ví dụ ngắn","example_vi":"nghĩa câu ví dụ","note":"ghi chú ngắn nếu có, không có để trống"}','dictionary.lookup');
     const d=parseJSON(text)||{};
     const plain=x=>Array.isArray(x)?x.join('; '):String(x==null?'':x);
     lastLookup={word:plain(d.word)||word,ipa:plain(d.ipa),type:plain(d.type),
       meaning:plain(d.meaning_vi||d.meaning)||(parseJSON(text)?'':String(text||'').replace(/[{}\[\]"]/g,'').trim()),
-      example:plain(d.example_de),exampleVi:plain(d.example_vi),note:plain(d.note),context:c?c.text:'',videoId:v?v.id:'',youtubeId:v?v.youtubeId:'',videoTitle:v?v.title:'',source:'lookup'};
+      example:plain(d.example_de),exampleVi:plain(d.example_vi),note:plain(d.note),context:c?c.text:'',videoId:v?v.id:'',youtubeId:v?v.youtubeId:'',videoTitle:v?v.title:'',source:'lookup',language:langOf(v)};
     const bare=String(lastLookup.word).replace(/^(der|die|das)\s+/i,'');
     openModal('<div class="word-popup"><button class="x" onclick="closeModal()" aria-label="Đóng">×</button>'
-      +'<div class="word-lemma" lang="de">'+esc(lastLookup.word)
+      +'<div class="word-lemma" lang="'+esc(langOf(v))+'">'+esc(lastLookup.word)
       +'<button class="speak" aria-label="Nghe phát âm" onclick="speakGerman(\''+esc(bare).replace(/'/g,"\\'")+'\')">'+ICONS.speaker+'</button></div>'
       +((lastLookup.ipa||lastLookup.type)?'<div class="word-meta">'+esc([lastLookup.ipa,lastLookup.type].filter(Boolean).join(' · '))+'</div>':'')
       +'<div class="word-meaning">'+inlineMd(lastLookup.meaning)+'</div>'
@@ -1978,13 +2079,13 @@ window.lookupWord=async(word,cueIdx)=>{
       +'<button class="btn ghost" onclick="closeModal()">Đóng</button></div></div>');
   }catch(e){
     openModal('<div class="word-popup"><button class="x" onclick="closeModal()" aria-label="Đóng">×</button>'
-      +'<div class="word-lemma" lang="de">'+esc(word)+'</div><div class="error" style="margin-top:14px">'+esc(e.message)+'</div>'
+      +'<div class="word-lemma" lang="'+esc(langOf(v))+'">'+esc(word)+'</div><div class="error" style="margin-top:14px">'+esc(e.message)+'</div>'
       +'<button class="btn ghost" onclick="closeModal()">Đóng</button></div>');
   }
 };
 window.saveLookupWord=()=>{
   if(!lastLookup)return;
-  const key=String(lastLookup.word).toLowerCase(),old=S.mine.dictionary[key]||{};
+  const key=(langBase(lastLookup.language||'de')==='de'?'':langBase(lastLookup.language)+':')+String(lastLookup.word).toLowerCase(),old=S.mine.dictionary[key]||{};
   S.mine.dictionary[key]={...old,...lastLookup,learned:!!old.learned,at:Date.now()};
   const p=prefs();if(p.deletedWordKeys)p.deletedWordKeys=p.deletedWordKeys.filter(k=>k!==key);
   if(!old.word)recordActivity('words');
@@ -1999,7 +2100,8 @@ function resetPractice(){
   practice.clozeSeed=Math.random();
 }
 function resetPracticeForUnit(){resetPractice();}
-function tokens(s){return (String(s).normalize('NFC').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)||[]).map(t=>t.toLocaleLowerCase('de'));}
+function tokens(s,lang){const v=typeof videoById==='function'?videoById(S.videoId):null;
+  return segmentWords(String(s).normalize('NFC'),lang||langOf(v)).filter(p=>p.word).map(p=>p.text.toLocaleLowerCase(lang||langOf(v)));}
 function compareDictation(input,expected){
   const a=tokens(input),b=tokens(expected);
   const dp=Array.from({length:a.length+1},()=>Array(b.length+1).fill(0));
@@ -2408,7 +2510,7 @@ function renderShadowingStage(host,v,u){
     +(practice.shadowScore!=null
       ?'<div class="dic-result"><div class="score">'+practice.shadowScore+'%</div>'
         +'<p class="note">Độ khớp giọng đọc của anh với câu mẫu</p>'
-        +(heard?'<p lang="de" style="font-size:17px">Máy nghe được: '+esc(heard)+'</p>':'')+'</div>'
+        +(heard?'<p lang="'+esc(langOf(v))+'" style="font-size:17px">Máy nghe được: '+esc(heard)+'</p>':'')+'</div>'
       :'')
     +'<div><button class="speak-pill" id="speak-btn" onclick="shadowingSpeak()">'+ICONS.mic+'<span id="speak-label">Nói</span></button></div>'
     +(recordedUrl?'<div class="btn-row" style="max-width:640px;margin:18px auto 0">'
@@ -2502,7 +2604,7 @@ async function startShadowingRecord(){
   if(SR){
     try{
       recognition=new SR();
-      recognition.lang='de-DE';
+      recognition.lang=(()=>{const c=langOf(videoById(S.videoId));return c==='zh'?'zh-CN':c==='en'?'en-US':c==='de'?'de-DE':c;})();
       recognition.interimResults=false;
       recognition.maxAlternatives=1;
       let heard='';
@@ -2647,15 +2749,15 @@ window.fetchCaptions=async()=>{
   const v=videoById(S.videoId),note=$('#cap-note');
   if(note)note.textContent='Đang lấy phụ đề từ YouTube…';
   try{
-    const cues=await getCaptions(v.youtubeId,()=>{
+    const capResult=await getCaptions(v.youtubeId,()=>{
       if(note)note.textContent='Máy chủ chưa lấy được, trang đang thử lấy thẳng từ trình duyệt…';});
     let mineVideo=S.mine.videos.find(x=>x.id===v.id);
     if(!mineVideo){mineVideo={...v};S.mine.videos.push(mineVideo);}
-    mineVideo.cues=cues;mineVideo.transcriptSource='youtube';
+    applyCaptions(mineVideo,capResult);if(mineVideo!==v)applyCaptions(v,capResult);
     const title=await getTitle(v.youtubeId);
     if(title)mineVideo.title=title;
     await syncNow();
-    toast('Đã lấy '+cues.length+' dòng phụ đề');
+    toast('Đã lấy '+capResult.cues.length+' dòng phụ đề '+langName(capResult.language));
     activeVideoId=null;
     renderPlayer($('#app'));
   }catch(e){
@@ -2704,7 +2806,7 @@ window.translateOne=async first=>{
     let vi='';
     try{vi=(await googleLines([u.text]))[0];}
     catch(e){
-      const text=await ai('Dịch câu tiếng Đức sau sang tiếng Việt tự nhiên, chỉ trả bản dịch: "'+u.text+'"','listening.translate','text');
+      const text=await ai('Dịch câu '+langName(langOf(v))+' sau sang tiếng Việt tự nhiên, chỉ trả bản dịch: "'+u.text+'"','listening.translate','text');
       vi=String(text||'').trim();
     }
     if(!vi)throw new Error('Chưa nhận được bản dịch');
@@ -2742,7 +2844,7 @@ async function translateCues(v){
         lines=all.slice(ctxBefore.length,ctxBefore.length+items.length);
         if(lines.length!==items.length)throw new Error('Bản dịch nhanh không khớp số câu');
       }catch(e){
-        const text=await ai('Translate EVERY indexed German subtitle into Vietnamese, using contextBefore and contextAfter only to understand pronouns and sentence flow; do not translate the context. Keep indices exact. Return JSON {"translations":[{"index":number,"vi":"Vietnamese"}]}. Data: '+JSON.stringify({contextBefore:ctxBefore,items,contextAfter:ctxAfter}),'listening.translate');
+        const text=await ai('Translate EVERY indexed subtitle (source language: '+langName(langOf(v))+') into Vietnamese, using contextBefore and contextAfter only to understand pronouns and sentence flow; do not translate the context. Keep indices exact. Return JSON {"translations":[{"index":number,"vi":"Vietnamese"}]}. Data: '+JSON.stringify({contextBefore:ctxBefore,items,contextAfter:ctxAfter}),'listening.translate');
         const parsed=parseJSON(text);
         if(!parsed||!Array.isArray(parsed.translations))throw new Error('Chưa nhận được bản dịch hợp lệ');
         const byIndex=new Map(parsed.translations.map(t=>[t.index,t.vi]));
@@ -2783,7 +2885,7 @@ async function refineTranslations(v){
       const before=units.slice(Math.max(0,group[0]-3),group[0]).map(u=>u.text);
       const after=units.slice(group[group.length-1]+1,group[group.length-1]+4).map(u=>u.text);
       const text=await ai(
-        'Bạn là dịch giả phụ đề Đức–Việt. Dịch các câu tiếng Đức sau thành tiếng Việt tự nhiên, đúng văn phong hội thoại, xưng hô nhất quán. '
+        'Bạn là dịch giả phụ đề '+langName(langOf(v))+'–Việt. Dịch các câu sau thành tiếng Việt tự nhiên, đúng văn phong hội thoại, xưng hô nhất quán. '
         +'Đây là một đoạn hội thoại liên tục, mỗi dòng là một câu trọn vẹn đã gộp từ phụ đề. Dịch đúng đại từ, xưng hô và mạch ý giữa các câu. '
         +'contextBefore/contextAfter chỉ để hiểu ngữ cảnh, không dịch. Giữ đúng index. '
         +'Trả về JSON {"translations":[{"index":number,"vi":"..."}]}. Dữ liệu: '
