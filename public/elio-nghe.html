@@ -1371,7 +1371,7 @@ async function getCaptions(youtubeId,onStage,language){
       const timer=ctrl?setTimeout(()=>ctrl.abort(),25000):null;
       try{
         r=await fetch('https://api.freetranscriptapi.com/v1/transcript?video_url='
-          +encodeURIComponent(youtubeId)+'&lang='+encodeURIComponent(language||'de'),ctrl?{signal:ctrl.signal}:undefined);
+          +encodeURIComponent(youtubeId)+(language?'&lang='+encodeURIComponent(language):''),ctrl?{signal:ctrl.signal}:undefined);
       }finally{if(timer)clearTimeout(timer);}
     }catch(e){
       throw new Error(e&&e.name==='AbortError'
