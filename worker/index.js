@@ -243,7 +243,13 @@ async function winnerListeningWipe(env,data){
   const email=emailOf(data.email);
   if(action==='export'){
     const snap=await wipeSnapshot(env,email);
-    return {exportedAt:new Date().toISOString(),email,counts:wipeCounts(snap),own:snap.own,shared:snap.shared,queue:snap.queue};
+    const part=String(data.part||'all');
+    const base={exportedAt:new Date().toISOString(),email,part,counts:wipeCounts(snap)};
+    if(part==='counts')return base;
+    if(part==='own'){const {materials,...own}=snap.own;return {...base,own,queue:snap.queue};}
+    if(part==='shared'){const {materials,...shared}=snap.shared;return {...base,shared};}
+    if(part==='materials')return {...base,ownMaterials:snap.own.materials||null,sharedMaterials:snap.shared.materials||null};
+    return {...base,own:snap.own,shared:snap.shared,queue:snap.queue};
   }
   if(action==='delete-test-user'){
     if(email!=='elio-nghe-test-20261225@example.com')throw error(400,'Chỉ xóa đúng tài khoản test.');
