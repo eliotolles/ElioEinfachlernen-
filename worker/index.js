@@ -232,16 +232,13 @@ async function winnerListeningWipe(env,data){
   const action=String(data.action||'');
   if(action==='inventory'){
     const users=(await sql(env,'SELECT id,email,role,created_at FROM app_users ORDER BY created_at ASC')).rows;
-    const out=[];
-    for(const u of users){
-      const snap=await wipeSnapshot(env,u.email);
-      out.push({email:u.email,role:u.role,counts:wipeCounts(snap)});
-    }
-    const sharedLib=(await sql(env,"SELECT value FROM app_shared WHERE name='listeningLibraryV2'")).rows[0];
-    const sharedVocab=(await sql(env,"SELECT value FROM app_shared WHERE name='vocab'")).rows[0];
-    return {users:out,
-      sharedVideos:sharedLib?JSON.parse(sharedLib.value).filter(x=>x&&x.kind==='video').length:0,
-      sharedVocab:sharedVocab?JSON.parse(sharedVocab.value).length:0};
+    const recs=(await sql(env,"SELECT user_id,name,length(value) AS bytes FROM app_records WHERE name IN ('listeningV2','vocab','srs')")).rows;
+    const shared=(await sql(env,"SELECT name,length(value) AS bytes FROM app_shared WHERE name IN ('listeningLibraryV2','vocab','materials')")).rows;
+    const queue=(await sql(env,'SELECT user_id,count(*) AS n FROM app_transcribe_queue GROUP BY user_id')).rows;
+    return {users:users.map(u=>({email:u.email,role:u.role,
+      records:Object.fromEntries(recs.filter(r=>r.user_id===u.id).map(r=>[r.name,r.bytes])),
+      queue:queue.find(q=>q.user_id===u.id)?.n||0})),
+      shared:Object.fromEntries(shared.map(r=>[r.name,r.bytes]))};
   }
   const email=emailOf(data.email);
   if(action==='export'){
