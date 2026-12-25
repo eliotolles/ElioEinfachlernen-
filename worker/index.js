@@ -194,15 +194,15 @@ async function winnerSubmit(env,data){
    Endpoint tạm thời: gỡ bỏ sau khi chạy xong. */
 const WIPE_OWN_KEYS=['listeningV2','vocab','srs','vocabSession'];
 const WIPE_SHARED_KEYS=['listeningLibraryV2','vocab'];
-async function wipeSnapshot(env,email){
+async function wipeSnapshot(env,email,ownKeys=[...WIPE_OWN_KEYS,'materials','listening','listeningLibrary'],sharedKeys=[...WIPE_SHARED_KEYS,'materials','listeningLibrary']){
   const u=(await sql(env,'SELECT id,email,role FROM app_users WHERE email=?',[email])).rows[0];
   if(!u)throw error(404,'Không tìm thấy tài khoản.');
   const own={},shared={};
-  for(const name of [...WIPE_OWN_KEYS,'materials','listening','listeningLibrary']){
+  for(const name of ownKeys){
     const r=(await sql(env,'SELECT value,version FROM app_records WHERE user_id=? AND name=?',[u.id,name])).rows[0];
     if(r)own[name]={value:JSON.parse(r.value),version:r.version};
   }
-  for(const name of [...WIPE_SHARED_KEYS,'materials','listeningLibrary']){
+  for(const name of sharedKeys){
     const r=(await sql(env,'SELECT value,version FROM app_shared WHERE name=?',[name])).rows[0];
     if(r)shared[name]={value:JSON.parse(r.value),version:r.version};
   }
@@ -242,8 +242,10 @@ async function winnerListeningWipe(env,data){
   }
   const email=emailOf(data.email);
   if(action==='export'){
-    const snap=await wipeSnapshot(env,email);
     const part=String(data.part||'all');
+    const snap=await wipeSnapshot(env,email,
+      part==='shared'?[]:part==='materials'?['materials']:WIPE_OWN_KEYS,
+      part==='own'?[]:part==='materials'?['materials']:WIPE_SHARED_KEYS);
     const base={exportedAt:new Date().toISOString(),email,part,counts:wipeCounts(snap)};
     if(part==='counts')return base;
     if(part==='own'){const {materials,...own}=snap.own;return {...base,own,queue:snap.queue};}
