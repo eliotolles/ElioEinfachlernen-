@@ -723,6 +723,12 @@ async function syncNow(){
         const data=await api('/api/state?keys=listeningV2,listeningLibraryV2');
         const serverMine=(data.records.listeningV2&&data.records.listeningV2.value)||S.mine;
         const local=S.mine;
+        if(Number(serverMine.prefs&&serverMine.prefs.wipedAt||0)>Number(local.prefs&&local.prefs.wipedAt||0)){
+          /* Máy chủ đã xóa sạch dữ liệu nghe: nhận bản máy chủ, không gộp bản cũ trên máy lên lại. */
+          S.mine=serverMine;S.version=(data.records.listeningV2&&data.records.listeningV2.version)||0;
+          S.common=(data.shared.listeningLibraryV2&&data.shared.listeningLibraryV2.value)||[];
+          if(typeof render==='function')render();
+        }else{
         serverMine.progress=Object.assign({},serverMine.progress,local.progress);
         const lp=local.prefs||{},sp=serverMine.prefs||{};
         const deletedVids=new Set([...(sp.deletedVideoIds||[]),...(lp.deletedVideoIds||[])]);
@@ -755,6 +761,7 @@ async function syncNow(){
         S.common=(data.shared.listeningLibraryV2&&data.shared.listeningLibraryV2.value)||S.common;
         const r=await api('/api/state','PUT',{name:'listeningV2',value:S.mine,version:S.version});
         if(r&&typeof r.version==='number')S.version=r.version;
+        }
       }catch(e2){}
     }
   }finally{syncing=false;
