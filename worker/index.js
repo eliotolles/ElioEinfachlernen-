@@ -261,9 +261,10 @@ async function winnerListeningWipe(env,data){
     const r=await sql(env,'DELETE FROM app_users WHERE id=? AND email=?',[u.id,email]);
     return {ok:true,deleted:r.changes||0};
   }
-  if(action!=='wipe'||data.confirm!=='XOA-SACH')throw error(400,'Thiếu xác nhận xóa.');
+  if(!['wipe','wipe-own'].includes(action)||data.confirm!=='XOA-SACH')throw error(400,'Thiếu xác nhận xóa.');
+  const ownOnly=action==='wipe-own';
   const snap=await wipeSnapshot(env,email);
-  if(snap.user.role!=='super_admin')throw error(403,'Chỉ xóa kho dùng chung cho tài khoản quản trị chính.');
+  if(!ownOnly&&snap.user.role!=='super_admin')throw error(403,'Chỉ xóa kho dùng chung cho tài khoản quản trị chính.');
   const before=wipeCounts(snap),now=Date.now();
   const mine=snap.own.listeningV2?.value||{};
   const sharedLib=Array.isArray(snap.shared.listeningLibraryV2?.value)?snap.shared.listeningLibraryV2.value:[];
@@ -291,14 +292,14 @@ async function winnerListeningWipe(env,data){
   await putOwn('listeningV2',emptyMine);
   await putOwn('vocab',[]);await putOwn('srs',{});await putOwn('vocabSession',null);
   await sql(env,"DELETE FROM app_records WHERE user_id=? AND name IN ('listening','listeningLibrary')",[snap.user.id]);
-  await putShared('listeningLibraryV2',[]);await putShared('vocab',[]);
-  await sql(env,"DELETE FROM app_shared WHERE name='listeningLibrary'");
+  if(!ownOnly){await putShared('listeningLibraryV2',[]);await putShared('vocab',[]);}
+  if(!ownOnly)await sql(env,"DELETE FROM app_shared WHERE name='listeningLibrary'");
   // Bộ từ trong materials: bỏ các bộ type vocabulary, giữ tài liệu khác.
   for(const scope of ['own','shared']){
     const rec=snap[scope].materials;
     if(rec&&Array.isArray(rec.value)){
       const kept=rec.value.filter(x=>!(x&&x.type==='vocabulary'));
-      if(scope==='own')await putOwn('materials',kept);else await putShared('materials',kept);
+      if(scope==='own')await putOwn('materials',kept);else if(!ownOnly)await putShared('materials',kept);
     }
   }
   await sql(env,'DELETE FROM app_transcribe_queue WHERE user_id=?',[snap.user.id]);
